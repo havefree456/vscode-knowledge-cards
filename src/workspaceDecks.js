@@ -1,6 +1,8 @@
 // @ts-check
 'use strict';
 
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const vscode = require('vscode');
 const {
@@ -12,12 +14,15 @@ const {
 
 /** @typedef {import('./deckModel').KnowledgeDeck} KnowledgeDeck */
 
+const DEFAULT_STORAGE_FOLDER = 'knowledge-cards';
+
 /**
  * @typedef {object} WorkspaceDeckRecord
  * @property {vscode.Uri} uri
  * @property {string} relativePath
  * @property {KnowledgeDeck} deck
  * @property {string | null} parseError
+ * @property {boolean} inManagedFolder
  */
 
 /**
@@ -42,18 +47,127 @@ function isAutoSaveEnabled() {
 }
 
 /**
- * 搜尋目前工作區及已開啟文件中的所有 .kcards 檔案
+ * 解析目前統一管理知識卡庫的存放資料夾 URI 與顯示路徑
+ * - 預設為工作區根目錄下的 `knowledge-cards`（若未開啟工作區則為使用者家目錄下的 `~/knowledge-cards`）
+ * - 支援相對路徑（相對於第一個工作區根目錄）與絕對路徑（跨專案共用同一個卡庫資料夾）
+ * @returns {{ uri: vscode.Uri, rawSetting: string, displayPath: string, isWorkspaceRelative: boolean }}
+ */
+function resolveStorageFolder() {
+  const cfg = vscode.workspace.getConfiguration('knowledgeCards');
+  const raw = (cfg.get('storageFolder', DEFAULT_STORAGE_FOLDER) || '').trim() || DEFAULT_STORAGE_FOLDER;
+  const folders = vscode.workspace.workspaceFolders;
+
+  if (path.isAbsolute(raw)) {
+    const uri = vscode.Uri.file(path.normalize(raw));
+    let displayPath = uri.fsPath;
+    let isWorkspaceRelative = false;
+    if (folders && folders.length > 0) {
+      const wsRoot = folders[0].uri.fsPath;
+      const rel = path.relative(wsRoot, uri.fsPath);
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+        displayPath = rel.replace(/\\/g, '/');
+        isWorkspaceRelative = true;
+      }
+    }
+    return { uri, rawSetting: raw, displayPath, isWorkspaceRelative };
+  }
+
+  const normalizedRel = raw.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || DEFAULT_STORAGE_FOLDER;
+  if (folders && folders.length > 0) {
+    const segments = normalizedRel.split('/').filter(Boolean);
+    const uri = vscode.Uri.joinPath(folders[0].uri, ...segments);
+    return {
+      uri,
+      rawSetting: normalizedRel,
+      displayPath: normalizedRel,
+      isWorkspaceRelative: true,
+    };
+  }
+
+  const homeUri = vscode.Uri.file(path.join(os.homedir(), ...normalizedRel.split('/').filter(Boolean)));
+  return {
+    uri: homeUri,
+    rawSetting: normalizedRel,
+    displayPath: homeUri.fsPath,
+    isWorkspaceRelative: false,
+  };
+}
+
+/**
+ * 確保統一存放資料夾已建立
+ * @returns {Promise<vscode.Uri>}
+ */
+async function ensureStorageFolderExists() {
+  const { uri } = resolveStorageFolder();
+  await vscode.workspace.fs.createDirectory(uri);
+  return uri;
+}
+
+/**
+ * 判斷檔案是否位於指定資料夾底下
+ * @param {string} childFsPath
+ * @param {string} parentFsPath
+ * @returns {boolean}
+ */
+function isPathInside(childFsPath, parentFsPath) {
+  const rel = path.relative(parentFsPath, childFsPath);
+  if (!rel) return false;
+  return !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/**
+ * 遞迴掃描本機資料夾內的所有 .kcards 檔案（即使該資料夾在工作區外部也能正常掃描）
+ * @param {string} rootDir
+ * @returns {Promise<vscode.Uri[]>}
+ */
+async function scanLocalDirForKcards(rootDir) {
+  /** @type {vscode.Uri[]} */
+  const results = [];
+  const skipDirs = new Set(['node_modules', '.git', 'dist', 'out']);
+
+  /**
+   * @param {string} dir
+   */
+  async function walk(dir) {
+    let entries;
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (!skipDirs.has(ent.name)) {
+          await walk(full);
+        }
+      } else if (ent.isFile() && ent.name.toLowerCase().endsWith(KCARDS_EXT)) {
+        results.push(vscode.Uri.file(full));
+      }
+    }
+  }
+
+  await walk(rootDir);
+  return results;
+}
+
+/**
+ * 搜尋統一存放資料夾內的所有 .kcards 檔案（並納入目前已開啟的 .kcards 文件）
  * @returns {Promise<vscode.Uri[]>}
  */
 async function findWorkspaceDeckUris() {
   /** @type {Map<string, vscode.Uri>} */
   const map = new Map();
+  const storage = resolveStorageFolder();
 
-  if (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
-    const found = await vscode.workspace.findFiles(
-      `**/*${KCARDS_EXT}`,
-      '{**/node_modules/**,**/.git/**,**/dist/**,**/out/**}',
-    );
+  if (storage.uri.scheme === 'file') {
+    const managedFiles = await scanLocalDirForKcards(storage.uri.fsPath);
+    for (const uri of managedFiles) {
+      map.set(uri.toString(), uri);
+    }
+  } else if (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
+    const pattern = new vscode.RelativePattern(storage.uri, `**/*${KCARDS_EXT}`);
+    const found = await vscode.workspace.findFiles(pattern, '{**/node_modules/**,**/.git/**}');
     for (const uri of found) {
       map.set(uri.toString(), uri);
     }
@@ -70,6 +184,25 @@ async function findWorkspaceDeckUris() {
   }
 
   return Array.from(map.values()).sort((a, b) => a.fsPath.localeCompare(b.fsPath, 'zh-Hant'));
+}
+
+/**
+ * 計算卡庫相對於統一存放資料夾（或工作區）的顯示路徑
+ * @param {vscode.Uri} uri
+ * @returns {{ relativePath: string, inManagedFolder: boolean }}
+ */
+function describeDeckPath(uri) {
+  const storage = resolveStorageFolder();
+  if (uri.scheme === 'file' && storage.uri.scheme === 'file') {
+    if (isPathInside(uri.fsPath, storage.uri.fsPath)) {
+      const relToStorage = path.relative(storage.uri.fsPath, uri.fsPath).replace(/\\/g, '/');
+      return { relativePath: relToStorage, inManagedFolder: true };
+    }
+  }
+  return {
+    relativePath: vscode.workspace.asRelativePath(uri, false),
+    inManagedFolder: false,
+  };
 }
 
 /**
@@ -95,11 +228,11 @@ async function readRawDeckText(uri) {
  */
 async function readDeckRecord(uri) {
   const fallbackName = deckNameFromUri(uri);
-  const relativePath = vscode.workspace.asRelativePath(uri, false);
+  const { relativePath, inManagedFolder } = describeDeckPath(uri);
   try {
     const raw = await readRawDeckText(uri);
     const deck = parseDeckJson(raw, fallbackName);
-    return { uri, relativePath, deck, parseError: null };
+    return { uri, relativePath, deck, parseError: null, inManagedFolder };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return {
@@ -107,12 +240,13 @@ async function readDeckRecord(uri) {
       relativePath,
       deck: createEmptyDeck({ name: fallbackName }),
       parseError: message,
+      inManagedFolder,
     };
   }
 }
 
 /**
- * 讀取工作區所有知識卡庫紀錄
+ * 讀取統一管理資料夾（及已開啟）的所有知識卡庫紀錄
  * @returns {Promise<WorkspaceDeckRecord[]>}
  */
 async function loadAllWorkspaceDecks() {
@@ -235,9 +369,66 @@ async function deleteDeckFile(uri) {
   }
 }
 
+/**
+ * 更新統一存放資料夾設定，並可選擇將舊資料夾內的 .kcards 一併搬移過去
+ * @param {string} newFolderSetting
+ */
+async function updateStorageFolderSetting(newFolderSetting) {
+  const oldStorage = resolveStorageFolder();
+  const oldFiles = oldStorage.uri.scheme === 'file'
+    ? await scanLocalDirForKcards(oldStorage.uri.fsPath)
+    : [];
+
+  const cfg = vscode.workspace.getConfiguration('knowledgeCards');
+  const hasWorkspace = Boolean(vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0);
+  const targetScope = hasWorkspace
+    ? vscode.ConfigurationTarget.Workspace
+    : vscode.ConfigurationTarget.Global;
+
+  await cfg.update('storageFolder', newFolderSetting, targetScope);
+
+  const nextStorage = resolveStorageFolder();
+  await vscode.workspace.fs.createDirectory(nextStorage.uri);
+
+  if (
+    oldFiles.length > 0 &&
+    oldStorage.uri.fsPath.toLowerCase() !== nextStorage.uri.fsPath.toLowerCase() &&
+    !isPathInside(nextStorage.uri.fsPath, oldStorage.uri.fsPath)
+  ) {
+    const choice = await vscode.window.showInformationMessage(
+      `原資料夾「${oldStorage.displayPath}」內有 ${oldFiles.length} 個知識卡庫 (.kcards)，是否一併搬移至新資料夾「${nextStorage.displayPath}」？`,
+      { modal: true },
+      '一併搬移',
+      '僅切換資料夾',
+    );
+    if (choice === '一併搬移') {
+      let movedCount = 0;
+      for (const oldUri of oldFiles) {
+        const rel = path.relative(oldStorage.uri.fsPath, oldUri.fsPath).replace(/\\/g, '/');
+        const destUri = vscode.Uri.joinPath(nextStorage.uri, ...rel.split('/').filter(Boolean));
+        try {
+          await moveDeckFile(oldUri, destUri);
+          movedCount += 1;
+        } catch {
+          // 目標已有同名檔案時保留原檔避免覆蓋
+        }
+      }
+      vscode.window.showInformationMessage(`已將 ${movedCount} 個知識卡庫搬移至「${nextStorage.displayPath}」。`);
+    }
+  }
+
+  return nextStorage;
+}
+
 module.exports = {
+  DEFAULT_STORAGE_FOLDER,
   deckNameFromUri,
   isAutoSaveEnabled,
+  resolveStorageFolder,
+  ensureStorageFolderExists,
+  isPathInside,
+  scanLocalDirForKcards,
+  describeDeckPath,
   findWorkspaceDeckUris,
   readRawDeckText,
   readDeckRecord,
@@ -248,4 +439,5 @@ module.exports = {
   createDeckFile,
   moveDeckFile,
   deleteDeckFile,
+  updateStorageFolderSetting,
 };

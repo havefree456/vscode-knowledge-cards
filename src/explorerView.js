@@ -3,7 +3,11 @@
 
 const vscode = require('vscode');
 const { KCARDS_EXT } = require('./deckModel');
-const { loadAllWorkspaceDecks, readDeckRecord } = require('./workspaceDecks');
+const {
+  resolveStorageFolder,
+  loadAllWorkspaceDecks,
+  readDeckRecord,
+} = require('./workspaceDecks');
 
 /** @typedef {import('./deckModel').KnowledgeCard} KnowledgeCard */
 /** @typedef {import('./workspaceDecks').WorkspaceDeckRecord} WorkspaceDeckRecord */
@@ -43,11 +47,15 @@ class DeckTreeItem extends vscode.TreeItem {
     this.contextValue = 'deck';
     this.resourceUri = record.uri;
 
+    const locLabel = record.inManagedFolder
+      ? record.relativePath
+      : `[外部] ${record.relativePath}`;
+
     if (record.parseError) {
-      this.description = `JSON 格式錯誤 · ${record.relativePath}`;
+      this.description = `JSON 格式錯誤 · ${locLabel}`;
       this.iconPath = new vscode.ThemeIcon('warning', new vscode.ThemeColor('problemsWarningIcon.foreground'));
     } else {
-      this.description = `${record.deck.cards.length} 張卡 · ${record.relativePath}`;
+      this.description = `${record.deck.cards.length} 張卡 · ${locLabel}`;
       this.iconPath = new vscode.ThemeIcon('book');
     }
 
@@ -60,7 +68,7 @@ class DeckTreeItem extends vscode.TreeItem {
     if (record.parseError) {
       md.appendMarkdown(`⚠️ ${record.parseError}\n\n`);
     }
-    md.appendMarkdown(`- **檔案路徑**：\`${record.relativePath}\`\n`);
+    md.appendMarkdown(`- **檔案路徑**：\`${record.uri.fsPath}\`\n`);
     md.appendMarkdown(`- **知識卡數量**：${record.deck.cards.length} 張\n`);
     md.appendMarkdown(`- **建立時間**：${formatLocalTime(record.deck.library.createdAt)}\n`);
     md.appendMarkdown(`- **上次修改**：${formatLocalTime(record.deck.library.updatedAt)}\n`);
@@ -130,6 +138,8 @@ class KnowledgeCardsTreeProvider {
     this.onDidChangeTreeData = this._onDidChangeTreeData.event;
     /** @type {NodeJS.Timeout | undefined} */
     this._refreshTimer = undefined;
+    /** @type {vscode.TreeView<DeckTreeItem | CardTreeItem> | null} */
+    this._treeView = null;
 
     const watcher = vscode.workspace.createFileSystemWatcher(`**/*${KCARDS_EXT}`);
     const triggerRefresh = () => this.scheduleRefresh();
@@ -145,10 +155,30 @@ class KnowledgeCardsTreeProvider {
           this.scheduleRefresh(220);
         }
       }),
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration('knowledgeCards.storageFolder')) {
+          this.scheduleRefresh(50);
+        }
+      }),
       vscode.workspace.onDidRenameFiles(triggerRefresh),
       vscode.workspace.onDidDeleteFiles(triggerRefresh),
       vscode.workspace.onDidChangeWorkspaceFolders(triggerRefresh),
     ];
+  }
+
+  /**
+   * 綁定 TreeView 以即時在標題副標顯示目前統一存放資料夾路徑
+   * @param {vscode.TreeView<DeckTreeItem | CardTreeItem>} view
+   */
+  attachTreeView(view) {
+    this._treeView = view;
+    this._updateViewDescription();
+  }
+
+  _updateViewDescription() {
+    if (!this._treeView) return;
+    const storage = resolveStorageFolder();
+    this._treeView.description = `📁 ${storage.displayPath}`;
   }
 
   dispose() {
@@ -164,12 +194,14 @@ class KnowledgeCardsTreeProvider {
   scheduleRefresh(delayMs = 80) {
     clearTimeout(this._refreshTimer);
     this._refreshTimer = setTimeout(() => {
+      this._updateViewDescription();
       this._onDidChangeTreeData.fire();
     }, delayMs);
   }
 
   refresh() {
     clearTimeout(this._refreshTimer);
+    this._updateViewDescription();
     this._onDidChangeTreeData.fire();
   }
 
@@ -187,6 +219,7 @@ class KnowledgeCardsTreeProvider {
    */
   async getChildren(element) {
     if (!element) {
+      this._updateViewDescription();
       const records = await loadAllWorkspaceDecks();
       await vscode.commands.executeCommand(
         'setContext',

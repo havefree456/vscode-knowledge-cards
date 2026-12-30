@@ -15,89 +15,65 @@ const {
 } = require('./deckModel');
 const {
   deckNameFromUri,
+  resolveStorageFolder,
+  ensureStorageFolderExists,
+  describeDeckPath,
   loadAllWorkspaceDecks,
   readDeckRecord,
   writeDeckToDocument,
   writeDeckToUri,
   createDeckFile,
 } = require('./workspaceDecks');
-const {
-  getAiStatus,
-  saveAiConfig,
-  askWithKnowledgeCards,
-} = require('./aiService');
 const { buildKnowledgeCardsHtml } = require('./webviewHtml');
 
 const DECK_EDITOR_VIEW_TYPE = 'knowledgeCards.deckEditor';
 
 /**
- * 彙整給前端下拉選單使用的工作區知識卡庫清單與 AI 狀態摘要
- * @param {vscode.ExtensionContext} context
+ * 解析卡片來源字串（例如 `rtl/alu.v:42-60` 或 `docs/spec.md:18`）並在 VS Code 編輯器開啟跳轉至對應行號
+ * @param {string} rawSource
+ * @param {vscode.Uri} deckUri
  */
-async function collectSharedWebviewContext(context) {
-  const [records, ai] = await Promise.all([
-    loadAllWorkspaceDecks(),
-    getAiStatus(context),
-  ]);
+async function openSourceReference(rawSource, deckUri) {
+  const trimmed = (rawSource || '').trim();
+  if (!trimmed) return;
 
-  const workspaceDecks = records.map((r) => ({
-    uri: r.uri.toString(),
-    name: r.deck.library.name,
-    relativePath: r.relativePath,
-    cardCount: r.deck.cards.length,
-  }));
+  const lineMatch = trimmed.match(/^(.*?)(?::(\d+)(?:-(\d+))?)?$/);
+  const filePart = (lineMatch?.[1] || trimmed).trim();
+  const startLine = lineMatch?.[2] ? Math.max(1, Number(lineMatch[2])) : 1;
+  const endLine = lineMatch?.[3] ? Math.max(startLine, Number(lineMatch[3])) : startLine;
 
-  const aiStatus = {
-    provider: ai.provider,
-    baseUrl: ai.baseUrl,
-    model: ai.model,
-    maxRetrievedCards: ai.maxRetrievedCards,
-    useLlmRetrieval: ai.useLlmRetrieval,
-    hasOpenaiKey: ai.hasOpenaiKey,
-    hasGeminiKey: ai.hasGeminiKey,
-    vscodeModelCount: ai.vscodeModels.length,
-  };
-
-  return { records, workspaceDecks, aiStatus };
-}
-
-/**
- * 根據 scopeUri ('__ALL__' 或指定 .kcards URI) 載入待檢索的所有知識卡項目
- * @param {string} scopeUri
- */
-async function collectEntriesForScope(scopeUri) {
-  const allRecords = await loadAllWorkspaceDecks();
-  /** @type {import('./workspaceDecks').WorkspaceDeckRecord[]} */
-  let targetRecords = allRecords;
-
-  if (scopeUri && scopeUri !== '__ALL__') {
-    const matched = allRecords.filter((r) => r.uri.toString() === scopeUri);
-    if (matched.length > 0) {
-      targetRecords = matched;
-    } else {
-      try {
-        const single = await readDeckRecord(vscode.Uri.parse(scopeUri));
-        targetRecords = [single];
-      } catch {
-        targetRecords = [];
-      }
+  /** @type {vscode.Uri[]} */
+  const candidates = [];
+  if (path.isAbsolute(filePart)) {
+    candidates.push(vscode.Uri.file(filePart));
+  } else {
+    const cleanRel = filePart.replace(/\\/g, '/').replace(/^\.\//, '');
+    for (const folder of vscode.workspace.workspaceFolders || []) {
+      candidates.push(vscode.Uri.joinPath(folder.uri, ...cleanRel.split('/').filter(Boolean)));
     }
+    candidates.push(vscode.Uri.file(path.resolve(path.dirname(deckUri.fsPath), filePart)));
   }
 
-  /** @type {import('./retriever').IndexedCardEntry[]} */
-  const entries = [];
-  for (const rec of targetRecords) {
-    if (rec.parseError) continue;
-    for (const card of rec.deck.cards) {
-      entries.push({
-        card,
-        deckUri: rec.uri.toString(),
-        deckName: rec.deck.library.name,
-        deckPath: rec.relativePath,
+  for (const uri of candidates) {
+    try {
+      await vscode.workspace.fs.stat(uri);
+      const doc = await vscode.workspace.openTextDocument(uri);
+      const range = new vscode.Range(
+        new vscode.Position(Math.min(startLine - 1, Math.max(0, doc.lineCount - 1)), 0),
+        new vscode.Position(Math.min(endLine - 1, Math.max(0, doc.lineCount - 1)), 0),
+      );
+      await vscode.window.showTextDocument(doc, {
+        viewColumn: vscode.ViewColumn.Beside,
+        selection: range,
+        preview: true,
       });
+      return;
+    } catch {
+      // 嘗試下一個候選路徑
     }
   }
-  return entries;
+
+  vscode.window.showWarningMessage(`找不到來源檔案「${filePart}」。`);
 }
 
 /**
@@ -106,17 +82,19 @@ async function collectEntriesForScope(scopeUri) {
 class DeckEditorProvider {
   /**
    * @param {vscode.ExtensionContext} context
+   * @param {import('./imeHostService').ImeHostService} imeService
    * @param {{ onTreeChanged: () => void }} callbacks
    */
-  constructor(context, callbacks) {
+  constructor(context, imeService, callbacks) {
     this.context = context;
+    this.imeService = imeService;
     this.onTreeChanged = callbacks.onTreeChanged;
     /** @type {Map<string, Set<vscode.WebviewPanel>>} */
     this.panelsByUri = new Map();
     /** @type {Map<string, string>} */
     this.pendingFocusCardByUri = new Map();
-    /** @type {Map<string, 'studio' | 'qa'>} */
-    this.pendingTabByUri = new Map();
+    /** @type {Set<string>} */
+    this.pendingCreateModeByUri = new Set();
   }
 
   dispose() {
@@ -124,42 +102,40 @@ class DeckEditorProvider {
   }
 
   /**
-   * 開啟指定 .kcards 並自動聚焦到某張知識卡或切換到 AI 問答分頁
+   * 開啟指定 .kcards 並自動聚焦到某張知識卡或直接進入左側建立新卡模式
    * @param {vscode.Uri} deckUri
-   * @param {{ cardId?: string, tab?: 'studio' | 'qa' }} [options]
+   * @param {{ cardId?: string, createMode?: boolean }} [options]
    */
   async openDeckInEditor(deckUri, options = {}) {
     const key = deckUri.toString();
     if (options.cardId) {
       this.pendingFocusCardByUri.set(key, options.cardId);
     }
-    if (options.tab) {
-      this.pendingTabByUri.set(key, options.tab);
+    if (options.createMode) {
+      this.pendingCreateModeByUri.add(key);
     }
 
     await vscode.commands.executeCommand('vscode.openWith', deckUri, DECK_EDITOR_VIEW_TYPE);
 
-    // 若面板早已開啟，立即推送聚焦／切換指令
     const existingPanels = this.panelsByUri.get(key);
     if (existingPanels && existingPanels.size > 0) {
       const cardId = this.pendingFocusCardByUri.get(key);
-      const tab = this.pendingTabByUri.get(key);
+      const createMode = this.pendingCreateModeByUri.has(key);
       this.pendingFocusCardByUri.delete(key);
-      this.pendingTabByUri.delete(key);
+      this.pendingCreateModeByUri.delete(key);
 
       for (const panel of existingPanels) {
-        if (cardId) {
+        if (createMode) {
+          panel.webview.postMessage({ type: 'enterCreateMode' });
+        } else if (cardId) {
           panel.webview.postMessage({ type: 'focusCard', cardId });
-        }
-        if (tab === 'qa') {
-          panel.webview.postMessage({ type: 'switchToQa' });
         }
       }
     }
   }
 
   /**
-   * 廣播最新 AI 設定或工作區卡庫清單給所有開啟中的自訂編輯器
+   * 廣播最新設定、IME 開關或工作區卡庫清單給所有開啟中的自訂編輯器
    */
   async broadcastSharedRefresh() {
     for (const [uriStr, panels] of this.panelsByUri.entries()) {
@@ -172,13 +148,29 @@ class DeckEditorProvider {
   }
 
   /**
+   * 廣播中文輸入法設定變更
+   */
+  broadcastImeConfig() {
+    const imeBootstrap = this.imeService.getWebviewBootstrapPayload();
+    for (const panels of this.panelsByUri.values()) {
+      for (const panel of panels) {
+        panel.webview.postMessage({ type: 'imeConfigChanged', imeBootstrap });
+      }
+    }
+  }
+
+  /**
    * @param {vscode.TextDocument} document
    * @param {vscode.WebviewPanel} panel
-   * @param {{ focusCardId?: string, switchToTab?: 'studio' | 'qa', toast?: string }} [extra]
+   * @param {{ focusCardId?: string, startCreateMode?: boolean, toast?: string }} [extra]
    */
   async syncDocumentToPanel(document, panel, extra = {}) {
     const fallbackName = deckNameFromUri(document.uri);
-    const relativePath = vscode.workspace.asRelativePath(document.uri, false);
+    const { relativePath } = describeDeckPath(document.uri);
+    const storage = resolveStorageFolder();
+    const cfg = vscode.workspace.getConfiguration('knowledgeCards');
+    const autoNormalizePastedTables = cfg.get('autoNormalizePastedTables', true);
+
     let deck;
     /** @type {string | null} */
     let parseError = null;
@@ -190,18 +182,28 @@ class DeckEditorProvider {
       deck = createEmptyDeck({ name: fallbackName });
     }
 
-    const { workspaceDecks, aiStatus } = await collectSharedWebviewContext(this.context);
+    const records = await loadAllWorkspaceDecks();
+    const workspaceDecks = records.map((r) => ({
+      uri: r.uri.toString(),
+      name: r.deck.library.name,
+      relativePath: r.relativePath,
+      cardCount: r.deck.cards.length,
+    }));
+
+    const imeBootstrap = this.imeService.getWebviewBootstrapPayload();
 
     await panel.webview.postMessage({
       type: 'syncDeck',
       deckUri: document.uri.toString(),
       relativePath,
+      storageDisplayPath: storage.displayPath,
+      autoNormalizePastedTables,
       deck,
       parseError,
       workspaceDecks,
-      aiStatus,
+      imeBootstrap,
       focusCardId: extra.focusCardId,
-      switchToTab: extra.switchToTab,
+      startCreateMode: extra.startCreateMode,
       toast: extra.toast,
     });
   }
@@ -225,7 +227,6 @@ class DeckEditorProvider {
     webviewPanel.webview.html = buildKnowledgeCardsHtml({
       webview: webviewPanel.webview,
       extensionUri: this.context.extensionUri,
-      viewKind: 'deck',
     });
 
     /** @type {NodeJS.Timeout | undefined} */
@@ -271,21 +272,59 @@ class DeckEditorProvider {
       switch (msg.type) {
         case 'ready': {
           const focusCardId = this.pendingFocusCardByUri.get(key);
-          const switchToTab = this.pendingTabByUri.get(key);
+          const startCreateMode = this.pendingCreateModeByUri.has(key);
           this.pendingFocusCardByUri.delete(key);
-          this.pendingTabByUri.delete(key);
-          await this.syncDocumentToPanel(document, panel, { focusCardId, switchToTab });
+          this.pendingCreateModeByUri.delete(key);
+          await this.syncDocumentToPanel(document, panel, { focusCardId, startCreateMode });
           break;
         }
 
+        // --- 內建離線中文輸入法訊息處理 ---
+        case 'imeLoadDict': {
+          try {
+            const { files, user } = await this.imeService.loadSchemeFiles(msg.scheme, msg.have);
+            panel.webview.postMessage({
+              type: 'imeDictLoaded',
+              reqId: msg.reqId,
+              files,
+              user,
+            });
+          } catch (err) {
+            panel.webview.postMessage({
+              type: 'imeDictLoaded',
+              reqId: msg.reqId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          break;
+        }
+
+        case 'imeSetEnabled': {
+          await this.imeService.setEnabled(Boolean(msg.enabled));
+          this.broadcastImeConfig();
+          break;
+        }
+
+        case 'imeSaveState': {
+          await this.imeService.saveState(msg.state);
+          this.broadcastImeConfig();
+          break;
+        }
+
+        case 'imeLearn': {
+          await this.imeService.learnWord(msg.key, msg.text);
+          break;
+        }
+
+        // --- 知識卡與知識卡庫操作 ---
         case 'addCard': {
           const current = parseDeckJson(document.getText(), deckNameFromUri(document.uri));
           const { deck: nextDeck, card } = addCardToDeck(current, msg.card || {});
           await writeDeckToDocument(document, nextDeck);
           this.onTreeChanged();
           await this.syncDocumentToPanel(document, panel, {
-            focusCardId: card.id,
-            toast: `已新增知識卡《${card.title}》`,
+            startCreateMode: true,
+            toast: `已新增知識卡《${card.title}》（可繼續於左側建立下一張）`,
           });
           break;
         }
@@ -298,7 +337,7 @@ class DeckEditorProvider {
             this.onTreeChanged();
             await this.syncDocumentToPanel(document, panel, {
               focusCardId: card.id,
-              toast: '已儲存知識卡變更',
+              toast: '已儲存知識卡修改',
             });
           }
           break;
@@ -338,8 +377,8 @@ class DeckEditorProvider {
           if (typeof msg.createNewDeckName === 'string' && msg.createNewDeckName.trim()) {
             const newName = msg.createNewDeckName.trim();
             const fileName = ensureKcardsFileName(newName);
-            const dirUri = vscode.Uri.file(path.dirname(document.uri.fsPath));
-            targetUri = vscode.Uri.joinPath(dirUri, fileName);
+            const storageUri = await ensureStorageFolderExists();
+            targetUri = vscode.Uri.joinPath(storageUri, fileName);
             targetDeck = createEmptyDeck({ name: newName });
             await createDeckFile(targetUri, targetDeck);
           } else if (typeof msg.targetDeckUri === 'string' && msg.targetDeckUri) {
@@ -366,6 +405,22 @@ class DeckEditorProvider {
           break;
         }
 
+        case 'openSourceLocation': {
+          await openSourceReference(msg.source || '', document.uri);
+          break;
+        }
+
+        case 'requestSelectStorageFolder': {
+          await vscode.commands.executeCommand('knowledgeCards.selectStorageFolder');
+          break;
+        }
+
+        case 'requestCopyDeckPath': {
+          await vscode.commands.executeCommand('knowledgeCards.copyDeckPath', document.uri);
+          panel.webview.postMessage({ type: 'toast', message: '已複製知識卡庫引用路徑至剪貼簿' });
+          break;
+        }
+
         case 'requestMoveDeck': {
           await vscode.commands.executeCommand('knowledgeCards.moveDeck', document.uri);
           break;
@@ -380,45 +435,10 @@ class DeckEditorProvider {
           await vscode.commands.executeCommand('vscode.openWith', document.uri, 'default');
           break;
         }
-
-        case 'openReferencedCard': {
-          if (msg.deckUri && msg.cardId) {
-            await this.openDeckInEditor(vscode.Uri.parse(msg.deckUri), {
-              cardId: msg.cardId,
-              tab: 'studio',
-            });
-          }
-          break;
-        }
-
-        case 'saveAiSettings': {
-          await saveAiConfig(this.context, msg.settings || {});
-          await this.broadcastSharedRefresh();
-          panel.webview.postMessage({ type: 'toast', message: '已儲存 AI 模型設定' });
-          break;
-        }
-
-        case 'askAi': {
-          const entries = await collectEntriesForScope(msg.scopeUri || document.uri.toString());
-          const result = await askWithKnowledgeCards(this.context, {
-            question: msg.question || '',
-            entries,
-            history: Array.isArray(msg.history) ? msg.history : [],
-            onProgress: (p) => {
-              panel.webview.postMessage({ type: 'qaProgress', message: p.message });
-            },
-          });
-          panel.webview.postMessage({ type: 'qaResult', result });
-          break;
-        }
       }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      if (msg.type === 'askAi') {
-        panel.webview.postMessage({ type: 'qaError', error: errMsg });
-      } else {
-        vscode.window.showErrorMessage(`知識卡庫操作失敗：${errMsg}`);
-      }
+      vscode.window.showErrorMessage(`知識卡庫操作失敗：${errMsg}`);
     }
   }
 }
@@ -426,6 +446,5 @@ class DeckEditorProvider {
 module.exports = {
   DECK_EDITOR_VIEW_TYPE,
   DeckEditorProvider,
-  collectSharedWebviewContext,
-  collectEntriesForScope,
+  openSourceReference,
 };

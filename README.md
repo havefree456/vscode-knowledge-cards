@@ -1,67 +1,32 @@
-# 知識卡庫（Knowledge Cards & AI 檢索問答）
+# 知識卡庫（Knowledge Cards）
 
-專為學習（Study）與程式筆記設計的 VS Code 擴充功能。使用專屬 **`.kcards`**（純文字 JSON 格式）檔案管理知識卡庫，隨時記錄、編輯學習重點，並透過 **AI 大模型檢索知識卡回答問題**。
+專為學習（Study）與工程筆記設計的 VS Code 擴充套件。使用專屬 **`.kcards`**（純文字 UTF-8 JSON 格式）檔案集中管理知識卡庫，完全離線運作，方便在 Claude Code CLI、ChipAgents 或各式腳本中直接引用。
 
 ## 核心特色
 
-1. **專屬 `.kcards` 純文字 JSON 知識卡庫格式**
-   - 一個 `.kcards` 知識卡庫檔案可存放多張知識卡，底層為 2 空白縮排的標準 UTF-8 JSON 純文字，方便納入 Git 版本控管與跨工具檢視。
-   - 內建 JSON Schema（`schemas/kcards.schema.json`），點擊右上角 **`{ } JSON`** 即可隨時在「視覺化知識卡編輯器」與「JSON 純文字編輯器」之間一鍵切換。
-2. **完整的知識卡與知識卡庫管理（新增／編輯／移動／刪除）**
-   - **每張知識卡紀錄完整資訊**：標題（`title`）、內文（`content`，支援 Markdown 與程式碼區塊並排預覽）、分類標籤（`tags`）、學習來源（`source`）、置頂重點（`pinned`）、建立時間（`createdAt`）與上次修改時間（`updatedAt`，編輯儲存時自動更新）。
-   - **知識卡操作**：新增知識卡、隨時編輯卡片內容、刪除知識卡、將知識卡**移動至其他 `.kcards` 知識卡庫**（或直接新建目標卡庫並移入）。
-   - **知識卡庫操作**：新增 `.kcards` 知識卡庫、編輯卡庫名稱與說明、**移動 `.kcards` 知識卡庫檔案位置**、刪除知識卡庫。
-   - **學習快速摘錄（`Ctrl+Alt+K` / 右鍵選單）**：在閱讀程式碼或文件時選取任意段落，按 `Ctrl+Alt+K`（Mac 為 `Cmd+Alt+K`）或右鍵點選「將選取內容加入知識卡（學習摘錄）」，自動帶入檔案行號來源與程式碼區塊存入知識卡庫。
-3. **AI 大模型知識卡檢索與問答（RAG）**
-   - 採用 **「中英程式碼混合 BM25 預篩選 + AI 大模型語意檢索 + 卡片依據生成回答」** 兩階段架構。
-   - 可選擇檢索 **單一知識卡庫** 或 **工作區全部 `.kcards` 知識卡庫**。
-   - 回答上方會列出本次檢索依據的知識卡清單，點擊卡片標籤即可直接跳轉開啟並編輯該張知識卡。
-   - 支援多種 AI 模型來源（API Key 加密儲存於 VS Code `SecretStorage`）：
-     - **VS Code 內建語言模型 (`vscode.lm`)**：例如 GitHub Copilot，免填 API Key。
-     - **OpenAI 相容服務**：支援 OpenAI、DeepSeek、OpenRouter，以及本機免費的 **Ollama**（`http://127.0.0.1:11434/v1`）與 LM Studio。
-     - **Google Gemini API**：支援 `gemini-2.5-flash`、`gemini-2.5-pro` 等模型。
+1. **統一資料夾管理知識卡庫（預設 `knowledge-cards/`）**
+   - 預設將所有 `.kcards` 知識卡庫統一存放於工作區根目錄下的 **`knowledge-cards`** 資料夾（未開工作區時預設於 `~/knowledge-cards`）。
+   - 點擊頂端 **`📁 knowledge-cards`** 或側邊欄資料夾按鈕即可隨時瀏覽切換為任意資料夾（亦支援設定外部絕對路徑以跨專案共用同一卡庫目錄），切換時可選擇將既有 `.kcards` 檔案一併搬移。
+   - 內建 **`📋 複製路徑`** 按鈕，一鍵複製卡庫路徑以便在 Claude Code CLI 或其他工具直接引用。
+2. **內建離線中文輸入法（支援 RHEL 8.8，可開關控制、預設啟用）**
+   - 針對 RHEL 8.8 等無系統網頁中文輸入法的環境，直接在知識卡庫 Webview 頁面內建離線繁體中文輸入法（支援 **注音〔大千整句智慧選字〕、拼音、倉頡**，游標處行內組字與浮動選字窗）。
+   - 頁面上方提供 **「中文輸入」開關**（預設啟用）：
+     - `Shift`：切換中／英文模式（中文模式下按住 `Shift` + 字母可直接打英文）。
+     - `Ctrl+Shift+Space` 或連按兩下 `Ctrl`：切換注音／拼音／倉頡。
+     - `Shift+Space`（中文模式下）：切換全形／半形。
+3. **Claude Code CLI ／ ChipAgents 表格貼上自動修復與渲染**
+   - 從 **Claude Code CLI** 終端機複製的 Unicode 圓角／方角框線表格（含儲存格內多行折行、終端機寬度硬斷行、ANSI 控制碼），或從 **ChipAgents** 複製的 HTML `<table>`、Tab 分隔（TSV）與 EDA 底線對齊報表，貼入知識卡內文時會**自動轉換並依中日韓全形字寬對齊為標準 Markdown 表格**（按 `Ctrl+Z` 可隨時還原原始文字；亦提供 **`⊞ 修復／對齊表格`** 手動按鈕）。
+   - Markdown 預覽與右側展開閱讀模式皆會將表格渲染為清晰的捲動資料表。
+4. **直覺雙欄版面與實用學習輔助**
+   - **左側「建立／編輯知識卡」**：開啟即可直接撰寫並新增知識卡，點選右側卡片則切換為編輯該卡（自動保留建立時間、更新上次修改時間），支援來源檔案行號（如 `rtl/axi.v:42-68`）一鍵 **`↗ 跳轉`** 開啟原檔。
+   - **右側「查看／搜尋知識卡」**：支援關鍵字搜尋、標籤篩選、排序，並可切換「摘要清單」或「展開閱讀」模式。
+   - **更多功能**：跨卡庫全域搜尋所有知識卡（`Ctrl+Alt+F`）、選取程式碼快速摘錄建卡（`Ctrl+Alt+K`）、主動回想 **「🎓 翻卡複習」** 模式、匯出為 `.md` 文件。
 
-## `.kcards` 檔案結構範例
-
-```json
-{
-  "format": "vscode-knowledge-cards",
-  "version": 1,
-  "library": {
-    "id": "lib_9f8c2a10",
-    "name": "JavaScript 學習筆記",
-    "description": "非同步機制與語法重點整理",
-    "createdAt": "2026-12-30T02:50:00.000Z",
-    "updatedAt": "2026-12-30T03:00:00.000Z"
-  },
-  "cards": [
-    {
-      "id": "card_4b1d7e22",
-      "title": "Promise 與 Microtask 執行時機",
-      "content": "每一個 Macrotask 結束後，事件迴圈會先清空整個 **Microtask Queue**。",
-      "tags": ["JavaScript", "EventLoop"],
-      "source": "study/async.js:1-18",
-      "pinned": true,
-      "createdAt": "2026-12-30T02:50:00.000Z",
-      "updatedAt": "2026-12-30T03:00:00.000Z"
-    }
-  ]
-}
-```
-
-## 常用快捷鍵與指令
-
-| 功能 | 快捷鍵／入口 |
-| :--- | :--- |
-| 從選取文字／程式碼建立知識卡 | `Ctrl+Alt+K`（Mac: `Cmd+Alt+K`）或編輯器右鍵選單 |
-| 開啟 AI 知識卡檢索與問答中心 | `Ctrl+Alt+Q`（Mac: `Cmd+Alt+Q`）或活動列側邊欄按鈕 |
-| 儲存目前編輯中的知識卡修改 | `Ctrl+S`（Mac: `Cmd+S`） |
-| 瀏覽與管理工作區所有 `.kcards` | VS Code 左側活動列「知識卡庫」圖示 |
-
-## 開發與測試
+## 開發與封裝
 
 ```bash
-npm run check   # 執行 TypeScript (@ts-check) 嚴格型別檢查
-npm test        # 執行 Node.js 單元測試
-npm run package # 封裝為 .vsix 擴充功能安裝檔
+npm run build-ime # 打包 Webview 離線中文輸入法 (media/ime.js)
+npm run check     # 執行 TypeScript (@ts-check) 嚴格型別檢查
+npm test          # 執行單元與完整性測試
+npm run package   # 封裝為 .vsix 擴充功能安裝檔
 ```

@@ -6,6 +6,10 @@
   const vscode = acquireVsCodeApi();
   // @ts-ignore
   const renderMarkdownToDom = window.renderMarkdownToDom;
+  // @ts-ignore
+  const TableNormalizer = window.TableNormalizer;
+  // @ts-ignore
+  const createKnowledgeCardsIme = window.createKnowledgeCardsIme;
 
   /**
    * @typedef {object} CardItem
@@ -20,14 +24,16 @@
    */
 
   const state = {
-    /** @type {'deck' | 'standalone-qa'} */
-    viewKind: document.body.dataset.viewKind === 'standalone-qa' ? 'standalone-qa' : 'deck',
-    /** @type {'studio' | 'qa'} */
-    activeTab: document.body.dataset.viewKind === 'standalone-qa' ? 'qa' : 'studio',
+    /** @type {'create' | 'edit'} */
+    editorMode: 'create',
     /** @type {'edit' | 'preview' | 'split'} */
     editorLayout: 'split',
+    /** @type {'compact' | 'expanded'} */
+    browserView: 'compact',
     deckUri: '',
     relativePath: '',
+    storageDisplayPath: 'knowledge-cards',
+    autoNormalizePastedTables: true,
     /** @type {{ id: string, name: string, description: string, createdAt: string, updatedAt: string }} */
     library: { id: '', name: '知識卡庫', description: '', createdAt: '', updatedAt: '' },
     /** @type {CardItem[]} */
@@ -42,90 +48,74 @@
     sortBy: 'updated',
     /** @type {Array<{ uri: string, name: string, relativePath: string, cardCount: number }>} */
     workspaceDecks: [],
-    aiStatus: {
-      provider: 'auto',
-      baseUrl: 'https://api.openai.com/v1',
-      model: '',
-      maxRetrievedCards: 6,
-      useLlmRetrieval: true,
-      hasOpenaiKey: false,
-      hasGeminiKey: false,
-      vscodeModelCount: 0,
-    },
-    qaBusy: false,
-    /** @type {Array<{ role: 'user' | 'assistant', content: string }>} */
-    qaHistory: [],
+    // Review Flashcard State
+    /** @type {CardItem[]} */
+    reviewQueue: [],
+    reviewIndex: 0,
+    reviewRevealed: false,
   };
 
   // --- DOM Elements ---
   const el = {
     headerTitle: /** @type {HTMLElement} */ (document.getElementById('header-title')),
     headerExtBadge: /** @type {HTMLElement} */ (document.getElementById('header-ext-badge')),
+    btnStorageFolder: /** @type {HTMLButtonElement} */ (document.getElementById('btn-storage-folder')),
     headerSubtitle: /** @type {HTMLElement} */ (document.getElementById('header-subtitle')),
-    modeTabsWrap: /** @type {HTMLElement} */ (document.getElementById('mode-tabs-wrap')),
-    tabStudioBtn: /** @type {HTMLButtonElement} */ (document.getElementById('tab-studio-btn')),
-    tabQaBtn: /** @type {HTMLButtonElement} */ (document.getElementById('tab-qa-btn')),
-    deckHeaderActions: /** @type {HTMLElement} */ (document.getElementById('deck-header-actions')),
-    btnNewCard: /** @type {HTMLButtonElement} */ (document.getElementById('btn-new-card')),
+
+    imeEnableToggle: /** @type {HTMLInputElement} */ (document.getElementById('ime-enable-toggle')),
+    imeSubcontrols: /** @type {HTMLElement} */ (document.getElementById('ime-subcontrols')),
+    imeModeBtn: /** @type {HTMLButtonElement} */ (document.getElementById('ime-mode-btn')),
+    imeSchemeSelect: /** @type {HTMLSelectElement} */ (document.getElementById('ime-scheme-select')),
+    imeWidthBtn: /** @type {HTMLButtonElement} */ (document.getElementById('ime-width-btn')),
+
+    btnCopyPath: /** @type {HTMLButtonElement} */ (document.getElementById('btn-copy-path')),
+    btnReviewMode: /** @type {HTMLButtonElement} */ (document.getElementById('btn-review-mode')),
     btnEditDeck: /** @type {HTMLButtonElement} */ (document.getElementById('btn-edit-deck')),
     btnMoveDeck: /** @type {HTMLButtonElement} */ (document.getElementById('btn-move-deck')),
-    btnDeleteDeck: /** @type {HTMLButtonElement} */ (document.getElementById('btn-delete-deck')),
     btnOpenJson: /** @type {HTMLButtonElement} */ (document.getElementById('btn-open-json')),
+    btnDeleteDeck: /** @type {HTMLButtonElement} */ (document.getElementById('btn-delete-deck')),
 
     errorBanner: /** @type {HTMLElement} */ (document.getElementById('error-banner')),
     errorBannerText: /** @type {HTMLElement} */ (document.getElementById('error-banner-text')),
     btnFixJson: /** @type {HTMLButtonElement} */ (document.getElementById('btn-fix-json')),
 
-    studioView: /** @type {HTMLElement} */ (document.getElementById('studio-view')),
-    qaView: /** @type {HTMLElement} */ (document.getElementById('qa-view')),
-
-    searchInput: /** @type {HTMLInputElement} */ (document.getElementById('card-search-input')),
-    tagFilterSelect: /** @type {HTMLSelectElement} */ (document.getElementById('tag-filter-select')),
-    sortSelect: /** @type {HTMLSelectElement} */ (document.getElementById('sort-select')),
-    cardList: /** @type {HTMLUListElement} */ (document.getElementById('card-list')),
-
-    emptyCardState: /** @type {HTMLElement} */ (document.getElementById('empty-card-state')),
-    btnEmptyAddCard: /** @type {HTMLButtonElement} */ (document.getElementById('btn-empty-add-card')),
-    cardDetailWrap: /** @type {HTMLElement} */ (document.getElementById('card-detail-wrap')),
+    // Left Pane: Create / Edit Card
+    editorPaneHeading: /** @type {HTMLElement} */ (document.getElementById('editor-pane-heading')),
+    dirtyBadge: /** @type {HTMLElement} */ (document.getElementById('dirty-badge')),
+    timestampsBar: /** @type {HTMLElement} */ (document.getElementById('timestamps-bar')),
     createdAtText: /** @type {HTMLElement} */ (document.getElementById('card-created-at')),
     updatedAtText: /** @type {HTMLElement} */ (document.getElementById('card-updated-at')),
-    dirtyBadge: /** @type {HTMLElement} */ (document.getElementById('dirty-badge')),
+
+    btnSwitchCreate: /** @type {HTMLButtonElement} */ (document.getElementById('btn-switch-create')),
+    btnResetCreate: /** @type {HTMLButtonElement} */ (document.getElementById('btn-reset-create')),
+    btnSaveCard: /** @type {HTMLButtonElement} */ (document.getElementById('btn-save-card')),
+    btnMoveCard: /** @type {HTMLButtonElement} */ (document.getElementById('btn-move-card')),
+    btnDeleteCard: /** @type {HTMLButtonElement} */ (document.getElementById('btn-delete-card')),
 
     cardForm: /** @type {HTMLFormElement} */ (document.getElementById('card-edit-form')),
     inputTitle: /** @type {HTMLInputElement} */ (document.getElementById('edit-card-title')),
     inputTags: /** @type {HTMLInputElement} */ (document.getElementById('edit-card-tags')),
     inputSource: /** @type {HTMLInputElement} */ (document.getElementById('edit-card-source')),
+    btnOpenSource: /** @type {HTMLButtonElement} */ (document.getElementById('btn-open-source')),
     inputPinned: /** @type {HTMLInputElement} */ (document.getElementById('edit-card-pinned')),
     inputContent: /** @type {HTMLTextAreaElement} */ (document.getElementById('edit-card-content')),
+    btnNormalizeTables: /** @type {HTMLButtonElement} */ (document.getElementById('btn-normalize-tables')),
     markdownPreview: /** @type {HTMLElement} */ (document.getElementById('card-markdown-preview')),
     contentWorkspace: /** @type {HTMLElement} */ (document.getElementById('content-workspace')),
     layoutEditBtn: /** @type {HTMLButtonElement} */ (document.getElementById('layout-edit-btn')),
     layoutSplitBtn: /** @type {HTMLButtonElement} */ (document.getElementById('layout-split-btn')),
     layoutPreviewBtn: /** @type {HTMLButtonElement} */ (document.getElementById('layout-preview-btn')),
-    btnSaveCard: /** @type {HTMLButtonElement} */ (document.getElementById('btn-save-card')),
-    btnMoveCard: /** @type {HTMLButtonElement} */ (document.getElementById('btn-move-card')),
-    btnDeleteCard: /** @type {HTMLButtonElement} */ (document.getElementById('btn-delete-card')),
 
-    // AI Q&A Elements
-    qaScopeSelect: /** @type {HTMLSelectElement} */ (document.getElementById('qa-scope-select')),
-    qaProviderPill: /** @type {HTMLElement} */ (document.getElementById('qa-provider-pill')),
-    btnClearQa: /** @type {HTMLButtonElement} */ (document.getElementById('btn-clear-qa')),
-    btnOpenAiSettings: /** @type {HTMLButtonElement} */ (document.getElementById('btn-open-ai-settings')),
-    qaMessages: /** @type {HTMLElement} */ (document.getElementById('qa-messages')),
-    qaWelcome: /** @type {HTMLElement} */ (document.getElementById('qa-welcome')),
-    qaForm: /** @type {HTMLFormElement} */ (document.getElementById('qa-form')),
-    qaInput: /** @type {HTMLTextAreaElement} */ (document.getElementById('qa-input')),
-    btnSendQa: /** @type {HTMLButtonElement} */ (document.getElementById('btn-send-qa')),
+    // Right Pane: View / Search Cards
+    cardsCountBadge: /** @type {HTMLElement} */ (document.getElementById('cards-count-badge')),
+    viewCompactBtn: /** @type {HTMLButtonElement} */ (document.getElementById('view-compact-btn')),
+    viewExpandedBtn: /** @type {HTMLButtonElement} */ (document.getElementById('view-expanded-btn')),
+    searchInput: /** @type {HTMLInputElement} */ (document.getElementById('card-search-input')),
+    tagFilterSelect: /** @type {HTMLSelectElement} */ (document.getElementById('tag-filter-select')),
+    sortSelect: /** @type {HTMLSelectElement} */ (document.getElementById('sort-select')),
+    cardList: /** @type {HTMLUListElement} */ (document.getElementById('card-list')),
 
     // Dialogs
-    addCardDialog: /** @type {HTMLDialogElement} */ (document.getElementById('add-card-dialog')),
-    addCardForm: /** @type {HTMLFormElement} */ (document.getElementById('add-card-form')),
-    newCardTitle: /** @type {HTMLInputElement} */ (document.getElementById('new-card-title')),
-    newCardTags: /** @type {HTMLInputElement} */ (document.getElementById('new-card-tags')),
-    newCardSource: /** @type {HTMLInputElement} */ (document.getElementById('new-card-source')),
-    newCardPinned: /** @type {HTMLInputElement} */ (document.getElementById('new-card-pinned')),
-    newCardContent: /** @type {HTMLTextAreaElement} */ (document.getElementById('new-card-content')),
-
     editDeckDialog: /** @type {HTMLDialogElement} */ (document.getElementById('edit-deck-dialog')),
     editDeckForm: /** @type {HTMLFormElement} */ (document.getElementById('edit-deck-form')),
     deckNameInput: /** @type {HTMLInputElement} */ (document.getElementById('deck-name-input')),
@@ -141,26 +131,66 @@
     confirmDeleteTitle: /** @type {HTMLElement} */ (document.getElementById('confirm-delete-title')),
     confirmDeleteDesc: /** @type {HTMLElement} */ (document.getElementById('confirm-delete-desc')),
 
-    aiSettingsDialog: /** @type {HTMLDialogElement} */ (document.getElementById('ai-settings-dialog')),
-    aiSettingsForm: /** @type {HTMLFormElement} */ (document.getElementById('ai-settings-form')),
-    aiProviderSelect: /** @type {HTMLSelectElement} */ (document.getElementById('ai-provider-select')),
-    aiBaseUrlInput: /** @type {HTMLInputElement} */ (document.getElementById('ai-baseurl-input')),
-    aiModelInput: /** @type {HTMLInputElement} */ (document.getElementById('ai-model-input')),
-    aiMaxCardsInput: /** @type {HTMLInputElement} */ (document.getElementById('ai-max-cards-input')),
-    aiUseLlmCheck: /** @type {HTMLInputElement} */ (document.getElementById('ai-use-llm-check')),
-    aiOpenaiKeyInput: /** @type {HTMLInputElement} */ (document.getElementById('ai-openai-key-input')),
-    aiGeminiKeyInput: /** @type {HTMLInputElement} */ (document.getElementById('ai-gemini-key-input')),
-    aiKeyStatusHint: /** @type {HTMLElement} */ (document.getElementById('ai-key-status-hint')),
+    reviewDialog: /** @type {HTMLDialogElement} */ (document.getElementById('review-dialog')),
+    reviewProgressText: /** @type {HTMLElement} */ (document.getElementById('review-progress-text')),
+    reviewCardTitle: /** @type {HTMLElement} */ (document.getElementById('review-card-title')),
+    reviewCardTags: /** @type {HTMLElement} */ (document.getElementById('review-card-tags')),
+    reviewAnswerPlaceholder: /** @type {HTMLElement} */ (document.getElementById('review-answer-placeholder')),
+    reviewCardAnswer: /** @type {HTMLElement} */ (document.getElementById('review-card-answer')),
+    btnReviewPrev: /** @type {HTMLButtonElement} */ (document.getElementById('btn-review-prev')),
+    btnReviewFlip: /** @type {HTMLButtonElement} */ (document.getElementById('btn-review-flip')),
+    btnReviewNext: /** @type {HTMLButtonElement} */ (document.getElementById('btn-review-next')),
+    btnReviewEdit: /** @type {HTMLButtonElement} */ (document.getElementById('btn-review-edit')),
 
     toastStatus: /** @type {HTMLElement} */ (document.getElementById('toast-status')),
   };
 
   /** @type {{ kind: 'card' | 'deck', cardId?: string } | null} */
   let pendingDeleteTarget = null;
-  /** @type {NodeJS.Timeout | number | undefined} */
+  /** @type {number | undefined} */
   let toastTimer;
-  /** @type {HTMLElement | null} */
-  let activeProgressMsgEl = null;
+
+  // --- 內建離線中文輸入法初始化 ---
+  const ime = typeof createKnowledgeCardsIme === 'function'
+    ? createKnowledgeCardsIme({
+        postMessage: (/** @type {any} */ msg) => vscode.postMessage(msg),
+        onStateChange: (/** @type {{ enabled: boolean, chinese: boolean, scheme: string, fullWidth: boolean }} */ snap) => {
+          el.imeEnableToggle.checked = snap.enabled;
+          el.imeSubcontrols.hidden = !snap.enabled;
+          el.imeModeBtn.textContent = snap.chinese ? '中' : '英';
+          el.imeModeBtn.classList.toggle('ime-mode-active', snap.chinese);
+          if (el.imeSchemeSelect.value !== snap.scheme) {
+            el.imeSchemeSelect.value = snap.scheme;
+          }
+          el.imeWidthBtn.textContent = snap.fullWidth ? '全' : '半';
+        },
+      })
+    : null;
+
+  if (ime) {
+    ime.start();
+  }
+
+  el.imeEnableToggle.addEventListener('change', () => {
+    if (ime) {
+      ime.setEnabled(el.imeEnableToggle.checked, true);
+      showToast(el.imeEnableToggle.checked ? '已啟用內建中文輸入法（按 Shift 切換中／英）' : '已停用內建中文輸入法');
+    }
+  });
+
+  el.imeModeBtn.addEventListener('click', () => {
+    if (ime) ime.toggle();
+  });
+
+  el.imeSchemeSelect.addEventListener('change', () => {
+    if (ime) ime.setScheme(el.imeSchemeSelect.value);
+  });
+
+  el.imeWidthBtn.addEventListener('click', () => {
+    if (ime) ime.toggleWidth();
+  });
+
+  // --- Helper Functions ---
 
   /**
    * @param {string} iso
@@ -205,7 +235,7 @@
     el.toastStatus.hidden = false;
     toastTimer = window.setTimeout(() => {
       el.toastStatus.hidden = true;
-    }, 2400);
+    }, 2500);
   }
 
   /**
@@ -223,27 +253,14 @@
     el.dirtyBadge.hidden = !dirty;
   }
 
-  /**
-   * 切換上方「知識卡管理」與「AI 知識卡問答」模式
-   * @param {'studio' | 'qa'} tab
-   */
-  function setActiveTab(tab) {
-    if (state.viewKind === 'standalone-qa') {
-      tab = 'qa';
-    }
-    state.activeTab = tab;
-    const isStudio = tab === 'studio';
-    el.studioView.hidden = !isStudio;
-    el.qaView.hidden = isStudio;
-    el.tabStudioBtn.setAttribute('aria-pressed', String(isStudio));
-    el.tabQaBtn.setAttribute('aria-pressed', String(!isStudio));
-    if (!isStudio) {
-      el.qaInput.focus();
-    }
+  function updateSourceJumpVisibility() {
+    const val = el.inputSource.value.trim();
+    const looksLikePath = Boolean(val) && (/[/\\.]/.test(val) || /:\d+/.test(val));
+    el.btnOpenSource.hidden = !looksLikePath;
   }
 
   /**
-   * 切換內文編輯器顯示模式：編輯／並排／預覽
+   * 切換內文編輯器顯示版面
    * @param {'edit' | 'preview' | 'split'} layout
    */
   function setEditorLayout(layout) {
@@ -259,24 +276,106 @@
     }
   }
 
-  function renderHeader() {
-    if (state.viewKind === 'standalone-qa') {
-      el.headerTitle.textContent = 'AI 知識卡檢索與問答中心';
-      el.headerExtBadge.textContent = 'RAG 檢索問答';
-      const totalCards = state.workspaceDecks.reduce((acc, d) => acc + d.cardCount, 0);
-      el.headerSubtitle.textContent = `工作區共 ${state.workspaceDecks.length} 個知識卡庫 (.kcards) · 總計 ${totalCards} 張知識卡`;
-      el.modeTabsWrap.hidden = true;
-      el.deckHeaderActions.hidden = true;
+  /**
+   * 切換右側查看清單的檢視密度（摘要清單 vs 展開閱讀）
+   * @param {'compact' | 'expanded'} mode
+   */
+  function setBrowserView(mode) {
+    state.browserView = mode;
+    el.viewCompactBtn.setAttribute('aria-pressed', String(mode === 'compact'));
+    el.viewExpandedBtn.setAttribute('aria-pressed', String(mode === 'expanded'));
+    renderCardList();
+  }
+
+  /**
+   * 切換左側區塊至「建立新知識卡」模式
+   * @param {{ focusTitle?: boolean }} [opts]
+   */
+  function enterCreateMode(opts = {}) {
+    if (state.editorMode === 'edit' && state.isDirty && getSelectedCard()) {
+      submitEditorForm();
+    }
+    state.editorMode = 'create';
+    state.selectedCardId = null;
+
+    el.editorPaneHeading.textContent = '＋ 建立新知識卡';
+    el.timestampsBar.hidden = true;
+    el.btnSwitchCreate.hidden = true;
+    el.btnResetCreate.hidden = false;
+    el.btnMoveCard.hidden = true;
+    el.btnDeleteCard.hidden = true;
+    el.btnSaveCard.textContent = '＋ 新增至卡庫 (Ctrl+S)';
+
+    el.cardForm.reset();
+    el.inputTitle.setCustomValidity('');
+    updateSourceJumpVisibility();
+    setDirty(false);
+    if (state.editorLayout !== 'edit') {
+      renderMarkdownToDom(el.markdownPreview, '');
+    }
+    renderCardList();
+    if (opts.focusTitle) {
+      el.inputTitle.focus();
+    }
+  }
+
+  /**
+   * 載入指定知識卡至左側區塊進行編輯
+   * @param {string} cardId
+   * @param {{ preserveDirtyIfSame?: boolean }} [opts]
+   */
+  function enterEditMode(cardId, opts = {}) {
+    const card = state.cards.find((c) => c.id === cardId);
+    if (!card) {
+      enterCreateMode();
       return;
     }
 
+    if (opts.preserveDirtyIfSame && state.editorMode === 'edit' && state.isDirty && cardId === state.selectedCardId) {
+      el.createdAtText.textContent = `建立時間：${formatDateTime(card.createdAt)}`;
+      el.updatedAtText.textContent = `上次修改：${formatDateTime(card.updatedAt)}`;
+      renderCardList();
+      return;
+    }
+
+    state.editorMode = 'edit';
+    state.selectedCardId = card.id;
+
+    el.editorPaneHeading.textContent = '✎ 編輯知識卡';
+    el.timestampsBar.hidden = false;
+    el.createdAtText.textContent = `建立時間：${formatDateTime(card.createdAt)}`;
+    el.updatedAtText.textContent = `上次修改：${formatDateTime(card.updatedAt)}`;
+
+    el.btnSwitchCreate.hidden = false;
+    el.btnResetCreate.hidden = true;
+    el.btnMoveCard.hidden = false;
+    el.btnDeleteCard.hidden = false;
+    el.btnSaveCard.textContent = '儲存修改 (Ctrl+S)';
+
+    el.inputTitle.value = card.title;
+    el.inputTitle.setCustomValidity('');
+    el.inputTags.value = card.tags.join(', ');
+    el.inputSource.value = card.source || '';
+    el.inputPinned.checked = Boolean(card.pinned);
+    el.inputContent.value = card.content;
+    updateSourceJumpVisibility();
+    setDirty(false);
+
+    if (state.editorLayout !== 'edit') {
+      renderMarkdownToDom(el.markdownPreview, card.content);
+    }
+    renderCardList();
+  }
+
+  function renderHeader() {
     el.headerTitle.textContent = state.library.name || '知識卡庫';
     el.headerExtBadge.textContent = '.kcards';
+    el.btnStorageFolder.textContent = `📁 ${state.storageDisplayPath || 'knowledge-cards'}`;
     el.headerSubtitle.replaceChildren();
 
     const parts = [
       `${state.cards.length} 張知識卡`,
-      state.relativePath ? `路徑：${state.relativePath}` : '',
+      state.relativePath ? `檔案：${state.relativePath}` : '',
       state.library.description ? `說明：${state.library.description}` : '',
       state.library.updatedAt ? `卡庫更新：${formatDateTime(state.library.updatedAt)}` : '',
     ].filter(Boolean);
@@ -354,14 +453,17 @@
 
   function renderCardList() {
     const visibleCards = getFilteredSortedCards();
+    el.cardsCountBadge.textContent = state.cards.length === visibleCards.length
+      ? `${state.cards.length}`
+      : `${visibleCards.length} / ${state.cards.length}`;
     el.cardList.replaceChildren();
 
     if (visibleCards.length === 0) {
       const li = document.createElement('li');
       li.className = 'hint-text';
       li.textContent = state.cards.length === 0
-        ? '此卡庫目前沒有知識卡，點擊上方「＋新增知識卡」開始記錄學習筆記！'
-        : '找不到符合篩選條件的知識卡。';
+        ? '此卡庫目前尚無知識卡，請直接在左側「建立新知識卡」輸入標題與筆記並儲存！'
+        : '找不到符合搜尋／標籤條件的知識卡。';
       el.cardList.appendChild(li);
       return;
     }
@@ -370,15 +472,96 @@
       const li = document.createElement('li');
       li.className = 'card-list-item';
 
+      if (state.browserView === 'expanded') {
+        const article = document.createElement('article');
+        article.className = 'card-expanded-article';
+        article.dataset.active = String(card.id === state.selectedCardId);
+
+        const head = document.createElement('div');
+        head.className = 'card-expanded-header';
+
+        const h3 = document.createElement('h3');
+        h3.className = 'card-expanded-title';
+        h3.textContent = `${card.pinned ? '★ ' : ''}${card.title || '未命名知識卡'}`;
+        head.appendChild(h3);
+
+        const actions = document.createElement('div');
+        actions.className = 'header-controls';
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'btn btn-sm';
+        editBtn.textContent = '✎ 載入左側編輯';
+        editBtn.addEventListener('click', () => {
+          if (state.editorMode === 'edit' && state.isDirty) submitEditorForm();
+          enterEditMode(card.id);
+        });
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'btn btn-sm';
+        copyBtn.textContent = '複製';
+        copyBtn.addEventListener('click', () => {
+          navigator.clipboard?.writeText(`# ${card.title}\n\n${card.content}`).then(() => {
+            showToast(`已複製《${card.title}》內容`);
+          });
+        });
+
+        actions.append(editBtn, copyBtn);
+        head.appendChild(actions);
+        article.appendChild(head);
+
+        const metaRow = document.createElement('div');
+        metaRow.className = 'card-expanded-meta';
+
+        if (card.tags.length > 0) {
+          const tagWrap = document.createElement('div');
+          tagWrap.className = 'tag-list';
+          card.tags.forEach((t) => {
+            const chip = document.createElement('span');
+            chip.className = 'tag-chip';
+            chip.textContent = `#${t}`;
+            tagWrap.appendChild(chip);
+          });
+          metaRow.appendChild(tagWrap);
+        }
+
+        if (card.source) {
+          const srcBtn = document.createElement('button');
+          srcBtn.type = 'button';
+          srcBtn.className = 'source-link-btn';
+          srcBtn.textContent = `↗ ${card.source}`;
+          srcBtn.addEventListener('click', () => {
+            vscode.postMessage({ type: 'openSourceLocation', source: card.source });
+          });
+          metaRow.appendChild(srcBtn);
+        }
+
+        const timeInfo = document.createElement('span');
+        timeInfo.textContent = `建立：${formatDateTime(card.createdAt)} · 修改：${formatDateTime(card.updatedAt)}`;
+        metaRow.appendChild(timeInfo);
+        article.appendChild(metaRow);
+
+        const body = document.createElement('div');
+        body.className = 'markdown-body';
+        renderMarkdownToDom(body, card.content);
+        article.appendChild(body);
+
+        li.appendChild(article);
+        el.cardList.appendChild(li);
+        continue;
+      }
+
+      // 摘要清單模式
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'card-select-btn';
       btn.setAttribute('aria-current', String(card.id === state.selectedCardId));
       btn.addEventListener('click', () => {
-        if (state.isDirty) {
-          saveCurrentCardEdits();
+        if (state.editorMode === 'edit' && state.isDirty && state.selectedCardId !== card.id) {
+          submitEditorForm();
         }
-        selectCard(card.id);
+        enterEditMode(card.id);
       });
 
       const titleRow = document.createElement('div');
@@ -399,7 +582,7 @@
       if (card.content.trim()) {
         const snippet = document.createElement('div');
         snippet.className = 'card-item-snippet';
-        snippet.textContent = card.content.replace(/\s+/g, ' ').trim().slice(0, 100);
+        snippet.textContent = card.content.replace(/\s+/g, ' ').trim().slice(0, 110);
         btn.appendChild(snippet);
       }
 
@@ -426,52 +609,10 @@
     }
   }
 
-  /**
-   * @param {string | null} cardId
-   * @param {{ preserveDirtyIfSame?: boolean }} [opts]
-   */
-  function selectCard(cardId, opts = {}) {
-    if (opts.preserveDirtyIfSame && state.isDirty && cardId === state.selectedCardId) {
-      const latest = state.cards.find((c) => c.id === cardId);
-      if (latest) {
-        el.createdAtText.textContent = `建立時間：${formatDateTime(latest.createdAt)}`;
-        el.updatedAtText.textContent = `上次修改：${formatDateTime(latest.updatedAt)}`;
-      }
-      renderCardList();
-      return;
+  function submitEditorForm() {
+    if (ime && ime.composing) {
+      ime.flush();
     }
-
-    state.selectedCardId = cardId;
-    const card = getSelectedCard();
-    renderCardList();
-
-    if (!card) {
-      el.emptyCardState.hidden = false;
-      el.cardDetailWrap.hidden = true;
-      setDirty(false);
-      return;
-    }
-
-    el.emptyCardState.hidden = true;
-    el.cardDetailWrap.hidden = false;
-
-    el.createdAtText.textContent = `建立時間：${formatDateTime(card.createdAt)}`;
-    el.updatedAtText.textContent = `上次修改：${formatDateTime(card.updatedAt)}`;
-    el.inputTitle.value = card.title;
-    el.inputTags.value = card.tags.join(', ');
-    el.inputSource.value = card.source || '';
-    el.inputPinned.checked = Boolean(card.pinned);
-    el.inputContent.value = card.content;
-    setDirty(false);
-
-    if (state.editorLayout !== 'edit') {
-      renderMarkdownToDom(el.markdownPreview, card.content);
-    }
-  }
-
-  function saveCurrentCardEdits() {
-    const card = getSelectedCard();
-    if (!card) return;
     const title = el.inputTitle.value.trim();
     if (!title) {
       el.inputTitle.setCustomValidity('請輸入知識卡標題');
@@ -481,209 +622,241 @@
     }
     el.inputTitle.setCustomValidity('');
 
+    const payload = {
+      title,
+      tags: el.inputTags.value,
+      source: el.inputSource.value.trim(),
+      pinned: el.inputPinned.checked,
+      content: el.inputContent.value,
+    };
+
+    if (state.editorMode === 'create' || !state.selectedCardId) {
+      vscode.postMessage({
+        type: 'addCard',
+        card: payload,
+      });
+      setDirty(false);
+      return;
+    }
+
     vscode.postMessage({
       type: 'updateCard',
-      cardId: card.id,
-      patch: {
-        title,
-        tags: el.inputTags.value,
-        source: el.inputSource.value.trim(),
-        pinned: el.inputPinned.checked,
-        content: el.inputContent.value,
-      },
+      cardId: state.selectedCardId,
+      patch: payload,
     });
     setDirty(false);
   }
 
-  function renderQaScopeOptions() {
-    const prevValue = el.qaScopeSelect.value;
-    el.qaScopeSelect.replaceChildren();
-
-    if (state.viewKind === 'deck' && state.deckUri) {
-      const currentOpt = document.createElement('option');
-      currentOpt.value = state.deckUri;
-      currentOpt.textContent = `目前卡庫：${state.library.name} (${state.cards.length} 張卡)`;
-      el.qaScopeSelect.appendChild(currentOpt);
-    }
-
-    const totalCards = state.workspaceDecks.reduce((sum, d) => sum + d.cardCount, 0);
-    const allOpt = document.createElement('option');
-    allOpt.value = '__ALL__';
-    allOpt.textContent = `工作區全部知識卡庫 (${state.workspaceDecks.length} 個卡庫 / ${totalCards} 張卡)`;
-    el.qaScopeSelect.appendChild(allOpt);
-
-    for (const d of state.workspaceDecks) {
-      if (state.viewKind === 'deck' && d.uri === state.deckUri) continue;
-      const opt = document.createElement('option');
-      opt.value = d.uri;
-      opt.textContent = `${d.name} (${d.cardCount} 張卡 · ${d.relativePath})`;
-      el.qaScopeSelect.appendChild(opt);
-    }
-
-    const hasPrev = Array.from(el.qaScopeSelect.options).some((o) => o.value === prevValue);
-    if (hasPrev) {
-      el.qaScopeSelect.value = prevValue;
-    } else if (state.viewKind === 'deck' && state.deckUri) {
-      el.qaScopeSelect.value = state.deckUri;
-    } else {
-      el.qaScopeSelect.value = '__ALL__';
-    }
-  }
-
-  function renderAiStatusSummary() {
-    const s = state.aiStatus;
-    const labelMap = {
-      auto: '自動偵測',
-      'vscode-lm': `VS Code 內建模型 (${s.vscodeModelCount})`,
-      'openai-compatible': `OpenAI 相容${s.model ? ` (${s.model})` : ''}`,
-      gemini: `Google Gemini${s.model ? ` (${s.model})` : ''}`,
-    };
-    const keyInfo = [];
-    if (s.hasOpenaiKey) keyInfo.push('OpenAI Key ✓');
-    if (s.hasGeminiKey) keyInfo.push('Gemini Key ✓');
-    if (s.vscodeModelCount > 0) keyInfo.push(`內建模型 ×${s.vscodeModelCount}`);
-
-    el.qaProviderPill.textContent = `模型：${labelMap[/** @type {keyof typeof labelMap} */ (s.provider)] || s.provider}${keyInfo.length ? ` · ${keyInfo.join(' / ')}` : ''}`;
+  /**
+   * 判斷 textarea 游標目前是否位於未閉合的 ``` 程式碼區塊內
+   * @param {HTMLTextAreaElement} textarea
+   * @returns {boolean}
+   */
+  function isCursorInsideCodeFence(textarea) {
+    const before = textarea.value.slice(0, textarea.selectionStart ?? 0);
+    const fences = before.match(/^\s*```/gm);
+    return Boolean(fences && fences.length % 2 === 1);
   }
 
   /**
-   * 新增一則使用者問題泡泡與載入中進度泡泡
-   * @param {string} question
+   * 以支援 Ctrl+Z 復原的方式將文字寫入 textarea 選取範圍
+   * @param {HTMLTextAreaElement} textarea
+   * @param {string} text
    */
-  function appendUserQuestionBubble(question) {
-    el.qaWelcome.hidden = true;
-
-    const userMsg = document.createElement('article');
-    userMsg.className = 'qa-msg qa-msg-user';
-    userMsg.textContent = question;
-    el.qaMessages.appendChild(userMsg);
-
-    const progressMsg = document.createElement('article');
-    progressMsg.className = 'qa-msg qa-msg-assistant';
-    progressMsg.setAttribute('role', 'status');
-    progressMsg.setAttribute('aria-live', 'polite');
-    progressMsg.textContent = '正在檢索相關知識卡…';
-    el.qaMessages.appendChild(progressMsg);
-    activeProgressMsgEl = progressMsg;
-
-    el.qaMessages.scrollTop = el.qaMessages.scrollHeight;
+  function insertUndoableText(textarea, text) {
+    textarea.focus();
+    let inserted = false;
+    try {
+      inserted = document.execCommand('insertText', false, text);
+    } catch {
+      inserted = false;
+    }
+    if (!inserted) {
+      const start = textarea.selectionStart ?? textarea.value.length;
+      const end = textarea.selectionEnd ?? start;
+      textarea.setRangeText(text, start, end, 'end');
+      textarea.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+    }
   }
 
-  /**
-   * 渲染 AI 檢索結果與回答內容
-   * @param {{
-   *   answer: string,
-   *   providerLabel: string,
-   *   retrievalReason: string,
-   *   retrievedCards: Array<{ id: string, title: string, deckName: string, deckUri: string, matchedBy: string, updatedAt: string }>,
-   *   totalScannedCards: number
-   * }} payload
-   */
-  function renderAiAnswerBubble(payload) {
-    const container = activeProgressMsgEl ?? document.createElement('article');
-    container.className = 'qa-msg qa-msg-assistant';
-    container.removeAttribute('role');
-    container.removeAttribute('aria-live');
-    container.replaceChildren();
-    activeProgressMsgEl = null;
+  // --- 表格貼上智慧修復與手動對齊 ---
+  el.inputContent.addEventListener('paste', (e) => {
+    if (!state.autoNormalizePastedTables || !TableNormalizer) return;
+    if (isCursorInsideCodeFence(el.inputContent)) return;
 
-    const header = document.createElement('div');
-    header.className = 'qa-msg-header';
-    const providerSpan = document.createElement('span');
-    providerSpan.textContent = `✨ ${payload.providerLabel}`;
-    const scanSpan = document.createElement('span');
-    scanSpan.textContent = `掃描 ${payload.totalScannedCards} 張卡 · 命中 ${payload.retrievedCards.length} 張`;
-    header.appendChild(providerSpan);
-    header.appendChild(scanSpan);
-    container.appendChild(header);
+    const clip = e.clipboardData;
+    if (!clip) return;
 
-    // 檢索命中的知識卡清單（可點擊直接開啟該卡片！）
-    const retrievedBox = document.createElement('div');
-    retrievedBox.className = 'retrieved-box';
-    const boxTitle = document.createElement('div');
-    boxTitle.className = 'retrieved-box-title';
-    boxTitle.textContent = payload.retrievedCards.length > 0
-      ? `📚 檢索依據知識卡（點擊可開啟檢視／編輯）${payload.retrievalReason ? ` — ${payload.retrievalReason}` : ''}`
-      : '📚 本次提問未檢索到直接相關的知識卡';
-    retrievedBox.appendChild(boxTitle);
+    const htmlData = clip.getData('text/html');
+    const plainData = clip.getData('text/plain');
 
-    if (payload.retrievedCards.length > 0) {
-      const grid = document.createElement('div');
-      grid.className = 'retrieved-cards-grid';
-      for (const c of payload.retrievedCards) {
-        const citeBtn = document.createElement('button');
-        citeBtn.type = 'button';
-        citeBtn.className = 'citation-btn';
+    // 1. 優先檢查從 ChipAgents 網頁介面複製的純 HTML <table>
+    const fromHtml = htmlData ? TableNormalizer.convertClipboardHtmlTable(htmlData) : null;
+    if (fromHtml) {
+      e.preventDefault();
+      insertUndoableText(el.inputContent, fromHtml);
+      showToast('已自動將網頁表格轉為對齊的 Markdown 表格（Ctrl+Z 可還原）');
+      return;
+    }
 
-        const titleNode = document.createElement('strong');
-        titleNode.textContent = `《${c.title}》`;
-        citeBtn.appendChild(titleNode);
-
-        const metaNode = document.createElement('span');
-        metaNode.className = 'citation-deck';
-        metaNode.textContent = `${c.deckName} · ${c.matchedBy}`;
-        citeBtn.appendChild(metaNode);
-
-        citeBtn.addEventListener('click', () => {
-          if (state.viewKind === 'deck' && c.deckUri === state.deckUri) {
-            setActiveTab('studio');
-            selectCard(c.id);
-          } else {
-            vscode.postMessage({
-              type: 'openReferencedCard',
-              deckUri: c.deckUri,
-              cardId: c.id,
-            });
-          }
-        });
-        grid.appendChild(citeBtn);
+    // 2. 檢查從 Claude Code CLI / ChipAgents 終端機複製的框線表格、TSV 或底線報表
+    if (plainData) {
+      const res = TableNormalizer.normalizeTablesInText(plainData);
+      if (res.changed) {
+        e.preventDefault();
+        insertUndoableText(el.inputContent, res.text);
+        showToast('已自動修復並對齊貼上的表格（Ctrl+Z 可還原）');
       }
-      retrievedBox.appendChild(grid);
     }
-    container.appendChild(retrievedBox);
+  });
 
-    // Markdown 回答本體
-    const answerBody = document.createElement('div');
-    answerBody.className = 'markdown-body';
-    renderMarkdownToDom(answerBody, payload.answer);
-    container.appendChild(answerBody);
+  el.btnNormalizeTables.addEventListener('click', () => {
+    if (!TableNormalizer) return;
+    if (ime && ime.composing) ime.flush();
 
-    if (!container.parentElement) {
-      el.qaMessages.appendChild(container);
+    const start = el.inputContent.selectionStart ?? 0;
+    const end = el.inputContent.selectionEnd ?? 0;
+    const hasSelection = end > start;
+    const targetText = hasSelection
+      ? el.inputContent.value.slice(start, end)
+      : el.inputContent.value;
+
+    const res = TableNormalizer.normalizeTablesInText(targetText);
+    if (!res.changed) {
+      showToast('目前內文沒有需要修復或重新對齊的表格');
+      return;
     }
-    el.qaMessages.scrollTop = el.qaMessages.scrollHeight;
-  }
 
-  function submitQaQuestion() {
-    if (state.qaBusy) return;
-    const question = el.qaInput.value.trim();
-    if (!question) return;
+    if (!hasSelection) {
+      el.inputContent.setSelectionRange(0, el.inputContent.value.length);
+    }
+    insertUndoableText(el.inputContent, res.text);
+    showToast('已修復並依中日韓字寬對齊表格');
+  });
 
-    state.qaBusy = true;
-    el.btnSendQa.disabled = true;
-    el.qaInput.value = '';
+  // --- 翻卡複習模式 (Active Recall) ---
+  function renderReviewStep() {
+    const total = state.reviewQueue.length;
+    if (total === 0) return;
+    const idx = Math.max(0, Math.min(total - 1, state.reviewIndex));
+    state.reviewIndex = idx;
+    const card = state.reviewQueue[idx];
 
-    appendUserQuestionBubble(question);
-    const scopeUri = el.qaScopeSelect.value || '__ALL__';
-
-    vscode.postMessage({
-      type: 'askAi',
-      question,
-      scopeUri,
-      history: state.qaHistory.slice(-4),
+    el.reviewProgressText.textContent = `${idx + 1} / ${total}`;
+    el.reviewCardTitle.textContent = card.title;
+    el.reviewCardTags.replaceChildren();
+    card.tags.forEach((t) => {
+      const chip = document.createElement('span');
+      chip.className = 'tag-chip';
+      chip.textContent = `#${t}`;
+      el.reviewCardTags.appendChild(chip);
     });
 
-    state.qaHistory.push({ role: 'user', content: question });
+    el.reviewAnswerPlaceholder.hidden = state.reviewRevealed;
+    el.reviewCardAnswer.hidden = !state.reviewRevealed;
+    el.btnReviewFlip.textContent = state.reviewRevealed ? '隱藏解答 (Space)' : '顯示內文解答 (Space)';
+    el.btnReviewPrev.disabled = idx === 0;
+    el.btnReviewNext.disabled = idx === total - 1;
+
+    if (state.reviewRevealed) {
+      renderMarkdownToDom(el.reviewCardAnswer, card.content);
+    }
   }
 
-  // --- Event Listeners ---
+  el.btnReviewMode.addEventListener('click', () => {
+    const queue = getFilteredSortedCards();
+    if (queue.length === 0) {
+      showToast('目前沒有可複習的知識卡');
+      return;
+    }
+    state.reviewQueue = queue;
+    state.reviewIndex = 0;
+    state.reviewRevealed = false;
+    renderReviewStep();
+    el.reviewDialog.showModal();
+  });
 
-  el.tabStudioBtn.addEventListener('click', () => setActiveTab('studio'));
-  el.tabQaBtn.addEventListener('click', () => setActiveTab('qa'));
+  el.btnReviewFlip.addEventListener('click', () => {
+    state.reviewRevealed = !state.reviewRevealed;
+    renderReviewStep();
+  });
+
+  el.btnReviewPrev.addEventListener('click', () => {
+    if (state.reviewIndex > 0) {
+      state.reviewIndex -= 1;
+      state.reviewRevealed = false;
+      renderReviewStep();
+    }
+  });
+
+  el.btnReviewNext.addEventListener('click', () => {
+    if (state.reviewIndex < state.reviewQueue.length - 1) {
+      state.reviewIndex += 1;
+      state.reviewRevealed = false;
+      renderReviewStep();
+    }
+  });
+
+  el.btnReviewEdit.addEventListener('click', () => {
+    const card = state.reviewQueue[state.reviewIndex];
+    el.reviewDialog.close();
+    if (card) {
+      enterEditMode(card.id);
+      el.inputContent.focus();
+    }
+  });
+
+  el.reviewDialog.addEventListener('keydown', (e) => {
+    if (e.key === ' ' && document.activeElement?.tagName !== 'BUTTON') {
+      e.preventDefault();
+      state.reviewRevealed = !state.reviewRevealed;
+      renderReviewStep();
+    } else if (e.key === 'ArrowRight' && state.reviewIndex < state.reviewQueue.length - 1) {
+      state.reviewIndex += 1;
+      state.reviewRevealed = false;
+      renderReviewStep();
+    } else if (e.key === 'ArrowLeft' && state.reviewIndex > 0) {
+      state.reviewIndex -= 1;
+      state.reviewRevealed = false;
+      renderReviewStep();
+    }
+  });
+
+  // --- 一般事件綁定 ---
 
   el.layoutEditBtn.addEventListener('click', () => setEditorLayout('edit'));
   el.layoutSplitBtn.addEventListener('click', () => setEditorLayout('split'));
   el.layoutPreviewBtn.addEventListener('click', () => setEditorLayout('preview'));
+
+  el.viewCompactBtn.addEventListener('click', () => setBrowserView('compact'));
+  el.viewExpandedBtn.addEventListener('click', () => setBrowserView('expanded'));
+
+  el.btnSwitchCreate.addEventListener('click', () => enterCreateMode({ focusTitle: true }));
+  el.btnResetCreate.addEventListener('click', () => {
+    el.cardForm.reset();
+    el.inputTitle.setCustomValidity('');
+    updateSourceJumpVisibility();
+    setDirty(false);
+    if (state.editorLayout !== 'edit') {
+      renderMarkdownToDom(el.markdownPreview, '');
+    }
+    el.inputTitle.focus();
+  });
+
+  el.btnStorageFolder.addEventListener('click', () => {
+    vscode.postMessage({ type: 'requestSelectStorageFolder' });
+  });
+
+  el.btnCopyPath.addEventListener('click', () => {
+    vscode.postMessage({ type: 'requestCopyDeckPath' });
+  });
+
+  el.btnOpenSource.addEventListener('click', () => {
+    const src = el.inputSource.value.trim();
+    if (src) {
+      vscode.postMessage({ type: 'openSourceLocation', source: src });
+    }
+  });
 
   el.searchInput.addEventListener('input', () => {
     state.searchQuery = el.searchInput.value;
@@ -700,9 +873,9 @@
     renderCardList();
   });
 
-  // 編輯表單即時更新預覽與 Dirty 狀態
   const onEditorFieldInput = () => {
     el.inputTitle.setCustomValidity('');
+    updateSourceJumpVisibility();
     setDirty(true);
     if (state.editorLayout !== 'edit') {
       renderMarkdownToDom(el.markdownPreview, el.inputContent.value);
@@ -716,61 +889,14 @@
 
   el.cardForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    saveCurrentCardEdits();
+    submitEditorForm();
   });
 
-  // Ctrl+S / Cmd+S 快捷儲存知識卡
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-      if (state.viewKind === 'deck' && state.activeTab === 'studio' && getSelectedCard()) {
-        e.preventDefault();
-        saveCurrentCardEdits();
-      }
+      e.preventDefault();
+      submitEditorForm();
     }
-  });
-
-  // 新增知識卡 Dialog
-  const openAddCardModal = () => {
-    el.addCardForm.reset();
-    el.newCardTitle.setCustomValidity('');
-    el.addCardDialog.returnValue = '';
-    el.addCardDialog.showModal();
-  };
-  el.btnNewCard.addEventListener('click', openAddCardModal);
-  el.btnEmptyAddCard.addEventListener('click', openAddCardModal);
-
-  el.newCardTitle.addEventListener('input', () => {
-    el.newCardTitle.setCustomValidity('');
-  });
-
-  el.addCardForm.addEventListener('submit', (e) => {
-    const submitter = /** @type {HTMLButtonElement | null} */ (e.submitter);
-    if (submitter && submitter.value === 'cancel') {
-      return;
-    }
-    e.preventDefault();
-    const title = el.newCardTitle.value.trim();
-    if (!title) {
-      el.newCardTitle.setCustomValidity('請輸入知識卡標題');
-      el.newCardTitle.reportValidity();
-      el.newCardTitle.focus();
-      return;
-    }
-    vscode.postMessage({
-      type: 'addCard',
-      card: {
-        title,
-        tags: el.newCardTags.value,
-        source: el.newCardSource.value.trim(),
-        pinned: el.newCardPinned.checked,
-        content: el.newCardContent.value,
-      },
-    });
-    el.addCardDialog.close('created');
-  });
-
-  el.addCardDialog.addEventListener('close', () => {
-    el.addCardDialog.returnValue = '';
   });
 
   // 編輯知識卡庫名稱／說明 Dialog
@@ -787,6 +913,7 @@
   });
 
   el.editDeckForm.addEventListener('submit', (e) => {
+    if (ime && ime.composing) ime.flush();
     const submitter = /** @type {HTMLButtonElement | null} */ (e.submitter);
     if (submitter && submitter.value === 'cancel') return;
     e.preventDefault();
@@ -811,7 +938,6 @@
     el.editDeckDialog.returnValue = '';
   });
 
-  // 移動知識卡庫位置與切換原始 JSON
   el.btnMoveDeck.addEventListener('click', () => {
     vscode.postMessage({ type: 'requestMoveDeck' });
   });
@@ -824,7 +950,7 @@
     vscode.postMessage({ type: 'openRawJson' });
   });
 
-  // 刪除知識卡庫與刪除單張知識卡（共用原生 <dialog> 確認，並將預設焦點放在安全的「取消」按鈕）
+  // 刪除知識卡庫與刪除單張知識卡
   el.btnDeleteDeck.addEventListener('click', () => {
     pendingDeleteTarget = { kind: 'deck' };
     el.confirmDeleteTitle.textContent = '確定刪除此知識卡庫？';
@@ -876,7 +1002,7 @@
 
     const createNewOpt = document.createElement('option');
     createNewOpt.value = '__CREATE_NEW__';
-    createNewOpt.textContent = '＋ 建立新知識卡庫並移入…';
+    createNewOpt.textContent = '＋ 在統一資料夾建立新知識卡庫並移入…';
     el.moveTargetSelect.appendChild(createNewOpt);
 
     const isCreatingNew = el.moveTargetSelect.value === '__CREATE_NEW__';
@@ -897,6 +1023,7 @@
   });
 
   el.moveCardForm.addEventListener('submit', (e) => {
+    if (ime && ime.composing) ime.flush();
     const submitter = /** @type {HTMLButtonElement | null} */ (e.submitter);
     if (submitter && submitter.value === 'cancel') return;
     e.preventDefault();
@@ -932,100 +1059,6 @@
     el.moveCardDialog.returnValue = '';
   });
 
-  // AI 模型設定 Dialog
-  el.btnOpenAiSettings.addEventListener('click', () => {
-    const s = state.aiStatus;
-    el.aiProviderSelect.value = s.provider || 'auto';
-    el.aiBaseUrlInput.value = s.baseUrl || 'https://api.openai.com/v1';
-    el.aiModelInput.value = s.model || '';
-    el.aiMaxCardsInput.value = String(s.maxRetrievedCards || 6);
-    el.aiUseLlmCheck.checked = Boolean(s.useLlmRetrieval);
-    el.aiOpenaiKeyInput.value = '';
-    el.aiGeminiKeyInput.value = '';
-    el.aiKeyStatusHint.textContent = [
-      `OpenAI Key：${s.hasOpenaiKey ? '已加密儲存（留空保留，輸入 CLEAR 可清除）' : '未設定'}`,
-      `Gemini Key：${s.hasGeminiKey ? '已加密儲存（留空保留，輸入 CLEAR 可清除）' : '未設定'}`,
-      `VS Code 內建模型：偵測到 ${s.vscodeModelCount} 個`,
-    ].join(' ｜ ');
-
-    el.aiSettingsDialog.returnValue = '';
-    el.aiSettingsDialog.showModal();
-  });
-
-  el.aiSettingsForm.addEventListener('submit', (e) => {
-    const submitter = /** @type {HTMLButtonElement | null} */ (e.submitter);
-    if (submitter && submitter.value === 'cancel') return;
-    e.preventDefault();
-
-    const openaiVal = el.aiOpenaiKeyInput.value.trim();
-    const geminiVal = el.aiGeminiKeyInput.value.trim();
-
-    vscode.postMessage({
-      type: 'saveAiSettings',
-      settings: {
-        provider: el.aiProviderSelect.value,
-        baseUrl: el.aiBaseUrlInput.value.trim() || 'https://api.openai.com/v1',
-        model: el.aiModelInput.value.trim(),
-        maxRetrievedCards: Number(el.aiMaxCardsInput.value) || 6,
-        useLlmRetrieval: el.aiUseLlmCheck.checked,
-        openaiApiKey: openaiVal.toUpperCase() === 'CLEAR' ? '__CLEAR__' : openaiVal,
-        geminiApiKey: geminiVal.toUpperCase() === 'CLEAR' ? '__CLEAR__' : geminiVal,
-      },
-    });
-    el.aiSettingsDialog.close('saved');
-  });
-
-  el.aiSettingsDialog.addEventListener('close', () => {
-    el.aiSettingsDialog.returnValue = '';
-  });
-
-  // AI 問答送出與中文輸入法安全 Enter 處理（遵循 Modern Web Guidance: ime-safe-enter-submit）
-  /** @type {number | null} */
-  let lastCompositionEndAt = null;
-  el.qaInput.addEventListener('compositionend', (event) => {
-    lastCompositionEndAt = event.timeStamp;
-  });
-
-  el.qaInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      if (event.isComposing || event.keyCode === 229) {
-        return;
-      }
-      if (lastCompositionEndAt !== null && Math.abs(event.timeStamp - lastCompositionEndAt) < 50) {
-        return;
-      }
-      event.preventDefault();
-      el.qaForm.requestSubmit();
-    }
-  });
-
-  el.qaForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    submitQaQuestion();
-  });
-
-  el.btnClearQa.addEventListener('click', () => {
-    state.qaHistory = [];
-    activeProgressMsgEl = null;
-    for (const child of Array.from(el.qaMessages.children)) {
-      if (child !== el.qaWelcome) {
-        child.remove();
-      }
-    }
-    el.qaWelcome.hidden = false;
-  });
-
-  // 範例快速提問按鈕
-  document.querySelectorAll('[data-sample-question]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const q = btn.getAttribute('data-sample-question') || '';
-      if (q) {
-        el.qaInput.value = q;
-        submitQaQuestion();
-      }
-    });
-  });
-
   // --- 接收來自 Extension Host 的訊息 ---
   window.addEventListener('message', (event) => {
     const msg = event.data;
@@ -1035,6 +1068,10 @@
       case 'syncDeck': {
         state.deckUri = msg.deckUri || state.deckUri;
         state.relativePath = msg.relativePath || state.relativePath;
+        state.storageDisplayPath = msg.storageDisplayPath || state.storageDisplayPath;
+        if (typeof msg.autoNormalizePastedTables === 'boolean') {
+          state.autoNormalizePastedTables = msg.autoNormalizePastedTables;
+        }
         state.parseError = msg.parseError || null;
         if (msg.deck) {
           state.library = msg.deck.library;
@@ -1043,47 +1080,27 @@
         if (Array.isArray(msg.workspaceDecks)) {
           state.workspaceDecks = msg.workspaceDecks;
         }
-        if (msg.aiStatus) {
-          state.aiStatus = msg.aiStatus;
+        if (msg.imeBootstrap && ime) {
+          ime.applyHostConfig(msg.imeBootstrap);
         }
 
         renderHeader();
         renderTagFilterOptions();
-        renderQaScopeOptions();
-        renderAiStatusSummary();
 
-        const targetId = msg.focusCardId
-          ?? (state.cards.some((c) => c.id === state.selectedCardId)
-            ? state.selectedCardId
-            : (state.cards[0]?.id ?? null));
+        if (msg.startCreateMode) {
+          enterCreateMode({ focusTitle: true });
+        } else if (msg.focusCardId) {
+          enterEditMode(msg.focusCardId);
+        } else if (state.editorMode === 'edit' && state.selectedCardId && state.cards.some((c) => c.id === state.selectedCardId)) {
+          enterEditMode(state.selectedCardId, { preserveDirtyIfSame: true });
+        } else if (state.editorMode === 'create') {
+          renderCardList();
+        } else if (state.cards.length > 0) {
+          enterEditMode(state.cards[0].id);
+        } else {
+          enterCreateMode();
+        }
 
-        selectCard(targetId, { preserveDirtyIfSame: !msg.focusCardId });
-
-        if (msg.switchToTab === 'qa' || msg.switchToTab === 'studio') {
-          setActiveTab(msg.switchToTab);
-        }
-        if (msg.toast) {
-          showToast(msg.toast);
-        }
-        break;
-      }
-
-      case 'syncStandaloneQa': {
-        if (Array.isArray(msg.workspaceDecks)) {
-          state.workspaceDecks = msg.workspaceDecks;
-        }
-        if (msg.aiStatus) {
-          state.aiStatus = msg.aiStatus;
-        }
-        renderHeader();
-        renderQaScopeOptions();
-        if (msg.preferredScopeUri) {
-          const exists = Array.from(el.qaScopeSelect.options).some((o) => o.value === msg.preferredScopeUri);
-          if (exists) {
-            el.qaScopeSelect.value = msg.preferredScopeUri;
-          }
-        }
-        renderAiStatusSummary();
         if (msg.toast) {
           showToast(msg.toast);
         }
@@ -1092,44 +1109,27 @@
 
       case 'focusCard': {
         if (msg.cardId) {
-          setActiveTab('studio');
-          selectCard(msg.cardId);
+          enterEditMode(msg.cardId);
         }
         break;
       }
 
-      case 'switchToQa': {
-        setActiveTab('qa');
+      case 'enterCreateMode': {
+        enterCreateMode({ focusTitle: true });
         break;
       }
 
-      case 'qaProgress': {
-        if (activeProgressMsgEl && msg.message) {
-          activeProgressMsgEl.textContent = msg.message;
+      case 'imeConfigChanged': {
+        if (ime && msg.imeBootstrap) {
+          ime.applyHostConfig(msg.imeBootstrap);
         }
         break;
       }
 
-      case 'qaResult': {
-        state.qaBusy = false;
-        el.btnSendQa.disabled = false;
-        renderAiAnswerBubble(msg.result);
-        if (msg.result && typeof msg.result.answer === 'string') {
-          state.qaHistory.push({ role: 'assistant', content: msg.result.answer });
+      case 'imeDictLoaded': {
+        if (ime) {
+          ime.receiveDictResponse(msg);
         }
-        break;
-      }
-
-      case 'qaError': {
-        state.qaBusy = false;
-        el.btnSendQa.disabled = false;
-        renderAiAnswerBubble({
-          answer: `⚠️ **AI 檢索或回答時發生錯誤**\n\n${msg.error || '未知錯誤'}\n\n您可以點擊右上角「⚙ AI 模型設定」檢查模型名稱、端點網址或 API Key。`,
-          providerLabel: '錯誤通知',
-          retrievalReason: '',
-          retrievedCards: [],
-          totalScannedCards: 0,
-        });
         break;
       }
 
@@ -1140,8 +1140,7 @@
     }
   });
 
-  // 初始化預設版面並通知 Extension Host 已就緒
   setEditorLayout('split');
-  setActiveTab(state.activeTab);
+  enterCreateMode();
   vscode.postMessage({ type: 'ready' });
 })();

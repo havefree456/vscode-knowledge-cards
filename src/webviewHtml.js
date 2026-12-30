@@ -5,23 +5,26 @@ const crypto = require('crypto');
 const vscode = require('vscode');
 
 /**
- * 產生符合嚴格 CSP 與 Modern Web Guidance 語意規範的 Webview HTML
+ * 產生符合嚴格 CSP 與 Modern Web Guidance 語意規範的知識卡庫 Webview HTML
+ * - 版面配置：左側「建立／編輯知識卡」、右側「查看／搜尋知識卡」
+ * - 內建離線中文輸入法控制列（預設啟用，支援 RHEL 8.8）
+ * - 內建 Claude Code CLI / ChipAgents 表格修復與 GFM 表格渲染
+ *
  * @param {{
  *   webview: vscode.Webview,
- *   extensionUri: vscode.Uri,
- *   viewKind: 'deck' | 'standalone-qa'
+ *   extensionUri: vscode.Uri
  * }} params
  * @returns {string}
  */
 function buildKnowledgeCardsHtml(params) {
-  const { webview, extensionUri, viewKind } = params;
+  const { webview, extensionUri } = params;
   const nonce = crypto.randomBytes(16).toString('base64');
 
   const cssUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', 'webview.css'));
+  const tableScriptUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', 'tableNormalizer.js'));
   const mdScriptUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', 'markdownDom.js'));
+  const imeScriptUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', 'ime.js'));
   const appScriptUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', 'webview.js'));
-
-  const isStandaloneQa = viewKind === 'standalone-qa';
 
   return `<!DOCTYPE html>
 <html lang="zh-Hant">
@@ -32,30 +35,43 @@ function buildKnowledgeCardsHtml(params) {
   <title>知識卡庫</title>
   <link rel="stylesheet" href="${cssUri}">
 </head>
-<body data-view-kind="${viewKind}">
+<body>
   <div class="app-shell">
     <header class="top-header">
       <div class="deck-heading-group">
         <div class="title-row">
-          <h1 id="header-title">${isStandaloneQa ? 'AI 知識卡檢索與問答中心' : '知識卡庫'}</h1>
-          <span id="header-ext-badge" class="ext-badge">${isStandaloneQa ? 'RAG 檢索問答' : '.kcards'}</span>
+          <h1 id="header-title">知識卡庫</h1>
+          <span id="header-ext-badge" class="ext-badge">.kcards</span>
+          <button type="button" id="btn-storage-folder" class="folder-pill" aria-label="設定統一存放資料夾">📁 knowledge-cards</button>
         </div>
         <div id="header-subtitle" class="deck-subtitle"></div>
       </div>
 
       <div class="header-controls">
-        <div id="mode-tabs-wrap" class="mode-tabs" role="group" aria-label="檢視模式切換" ${isStandaloneQa ? 'hidden' : ''}>
-          <button type="button" id="tab-studio-btn" class="tab-btn" aria-pressed="${!isStandaloneQa}">🗂 知識卡管理</button>
-          <button type="button" id="tab-qa-btn" class="tab-btn" aria-pressed="${isStandaloneQa}">✨ AI 檢索問答</button>
+        <!-- 內建離線中文輸入法開關與快速控制（解決 RHEL 8.8 無法輸入中文，預設啟用） -->
+        <div class="ime-toolbar" role="group" aria-label="內建中文輸入法控制">
+          <div class="ime-switch-wrap">
+            <input type="checkbox" id="ime-enable-toggle" checked>
+            <label for="ime-enable-toggle">中文輸入</label>
+          </div>
+          <div id="ime-subcontrols" class="ime-subcontrols">
+            <button type="button" id="ime-mode-btn" class="ime-mini-btn ime-mode-active" aria-label="切換中英文 (Shift)">中</button>
+            <label for="ime-scheme-select" class="visually-hidden">選擇中文輸入法方案</label>
+            <select id="ime-scheme-select" class="ime-scheme-select">
+              <option value="zhuyin">注音</option>
+              <option value="pinyin">拼音</option>
+              <option value="cangjie">倉頡</option>
+            </select>
+            <button type="button" id="ime-width-btn" class="ime-mini-btn" aria-label="切換全形半形 (Shift+Space)">半</button>
+          </div>
         </div>
 
-        <div id="deck-header-actions" class="header-controls" ${isStandaloneQa ? 'hidden' : ''}>
-          <button type="button" id="btn-new-card" class="btn btn-primary">＋ 新增知識卡</button>
-          <button type="button" id="btn-edit-deck" class="btn">✎ 卡庫資訊</button>
-          <button type="button" id="btn-move-deck" class="btn">⇄ 移動卡庫</button>
-          <button type="button" id="btn-open-json" class="btn">{ } JSON</button>
-          <button type="button" id="btn-delete-deck" class="btn btn-danger">刪除此卡庫</button>
-        </div>
+        <button type="button" id="btn-copy-path" class="btn">📋 複製路徑</button>
+        <button type="button" id="btn-review-mode" class="btn">🎓 翻卡複習</button>
+        <button type="button" id="btn-edit-deck" class="btn">✎ 卡庫資訊</button>
+        <button type="button" id="btn-move-deck" class="btn">⇄ 移動卡庫</button>
+        <button type="button" id="btn-open-json" class="btn">{ } JSON</button>
+        <button type="button" id="btn-delete-deck" class="btn btn-danger">刪除卡庫</button>
       </div>
     </header>
 
@@ -65,17 +81,120 @@ function buildKnowledgeCardsHtml(params) {
     </div>
 
     <main class="main-content">
-      <!-- 知識卡管理工作區 -->
-      <section id="studio-view" class="studio-view" aria-label="知識卡瀏覽與編輯" ${isStandaloneQa ? 'hidden' : ''}>
-        <aside class="cards-sidebar" aria-label="知識卡清單與篩選">
+      <div id="studio-view" class="studio-view">
+        <!-- 左側區塊：建立／編輯知識卡 -->
+        <section class="card-editor-pane" aria-label="建立與編輯知識卡">
+          <div class="editor-toolbar">
+            <div class="editor-mode-info">
+              <div class="title-row">
+                <h2 id="editor-pane-heading" class="pane-heading">＋ 建立新知識卡</h2>
+                <span id="dirty-badge" class="dirty-indicator" hidden>● 尚未儲存修改</span>
+              </div>
+              <div id="timestamps-bar" class="timestamps-bar" hidden>
+                <span id="card-created-at">建立時間：—</span>
+                <span id="card-updated-at">上次修改：—</span>
+              </div>
+            </div>
+
+            <div class="header-controls">
+              <button type="button" id="btn-switch-create" class="btn" hidden>＋ 切換為建立新卡</button>
+              <button type="button" id="btn-reset-create" class="btn">清空欄位</button>
+              <button type="submit" form="card-edit-form" id="btn-save-card" class="btn btn-primary">＋ 新增至卡庫 (Ctrl+S)</button>
+              <button type="button" id="btn-move-card" class="btn" hidden>⇄ 移至其他卡庫</button>
+              <button type="button" id="btn-delete-card" class="btn btn-danger" hidden>刪除卡片</button>
+            </div>
+          </div>
+
+          <form id="card-edit-form" class="editor-form">
+            <div class="field-group">
+              <label for="edit-card-title">知識卡標題 *</label>
+              <input
+                type="text"
+                id="edit-card-title"
+                name="title"
+                class="input"
+                required
+                maxlength="200"
+                placeholder="輸入知識卡標題（例如：AXI4 Write Channel 握手機制）"
+              >
+            </div>
+
+            <div class="meta-grid">
+              <div class="field-group">
+                <label for="edit-card-tags">分類標籤（以逗號分隔）</label>
+                <input
+                  type="text"
+                  id="edit-card-tags"
+                  name="tags"
+                  class="input"
+                  placeholder="例如：Verilog, AXI, 時序收斂"
+                >
+              </div>
+
+              <div class="field-group">
+                <label for="edit-card-source">學習來源／檔案行號</label>
+                <div class="source-input-row">
+                  <input
+                    type="text"
+                    id="edit-card-source"
+                    name="source"
+                    class="input"
+                    placeholder="例如：rtl/axi_master.v:42-68"
+                  >
+                  <button type="button" id="btn-open-source" class="btn btn-sm" hidden>↗ 跳轉</button>
+                </div>
+              </div>
+
+              <div class="checkbox-row">
+                <input type="checkbox" id="edit-card-pinned" name="pinned">
+                <label for="edit-card-pinned">★ 置頂重點</label>
+              </div>
+            </div>
+
+            <div class="field-group content-field-group">
+              <div class="content-header-row">
+                <label for="edit-card-content">知識卡內文（支援 Markdown 與 Claude CLI／ChipAgents 表格貼上自動修復）</label>
+                <div class="header-controls">
+                  <button type="button" id="btn-normalize-tables" class="btn btn-sm">⊞ 修復／對齊表格</button>
+                  <div class="mode-tabs" role="group" aria-label="內文編輯預覽版面">
+                    <button type="button" id="layout-edit-btn" class="tab-btn btn-sm" aria-pressed="false">純編輯</button>
+                    <button type="button" id="layout-split-btn" class="tab-btn btn-sm" aria-pressed="true">並排預覽</button>
+                    <button type="button" id="layout-preview-btn" class="tab-btn btn-sm" aria-pressed="false">純預覽</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="content-workspace" class="content-workspace" data-layout="split">
+                <textarea
+                  id="edit-card-content"
+                  name="content"
+                  class="textarea content-textarea"
+                  placeholder="輸入學習筆記重點、程式碼或直接貼上 Claude Code CLI／ChipAgents 的表格…"
+                ></textarea>
+                <div id="card-markdown-preview" class="markdown-preview markdown-body" aria-label="Markdown 渲染預覽"></div>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <!-- 右側區塊：查看／搜尋知識卡 -->
+        <aside class="cards-browser-pane" aria-label="查看與搜尋知識卡">
+          <div class="browser-header-bar">
+            <h2 class="pane-heading">🔍 查看／搜尋知識卡 <span id="cards-count-badge" class="ext-badge">0</span></h2>
+            <div class="mode-tabs" role="group" aria-label="知識卡清單檢視密度">
+              <button type="button" id="view-compact-btn" class="tab-btn btn-sm" aria-pressed="true">摘要清單</button>
+              <button type="button" id="view-expanded-btn" class="tab-btn btn-sm" aria-pressed="false">展開閱讀</button>
+            </div>
+          </div>
+
           <search class="search-panel">
             <div class="search-row">
-              <label for="card-search-input" class="visually-hidden">搜尋知識卡標題、內文或標籤</label>
+              <label for="card-search-input" class="visually-hidden">搜尋知識卡標題、內文、標籤或來源</label>
               <input
                 type="search"
                 id="card-search-input"
                 class="input"
-                placeholder="搜尋標題、內文、標籤…"
+                placeholder="搜尋知識卡標題、內文、標籤、來源…"
                 autocorrect="off"
                 autocapitalize="none"
                 spellcheck="false"
@@ -99,151 +218,13 @@ function buildKnowledgeCardsHtml(params) {
             </div>
           </search>
 
-          <ul id="card-list" class="card-list" aria-label="知識卡項目"></ul>
+          <ul id="card-list" class="card-list" aria-label="知識卡清單"></ul>
         </aside>
-
-        <section class="card-editor-pane" aria-label="知識卡詳細內容編輯">
-          <div id="empty-card-state" class="empty-state">
-            <h2>開始建立您的學習知識卡</h2>
-            <p>每一張知識卡都會記錄標題、Markdown 筆記內文、標籤、建立時間與上次修改時間，並支援隨時跨卡庫移動與 AI 大模型檢索問答。</p>
-            <button type="button" id="btn-empty-add-card" class="btn btn-primary">＋ 新增第一張知識卡</button>
-          </div>
-
-          <div id="card-detail-wrap" hidden>
-            <div class="editor-toolbar">
-              <div class="timestamps-bar">
-                <span id="card-created-at">建立時間：—</span>
-                <span id="card-updated-at">上次修改：—</span>
-                <span id="dirty-badge" class="dirty-indicator" hidden>● 尚未儲存修改</span>
-              </div>
-              <div class="header-controls">
-                <button type="submit" form="card-edit-form" id="btn-save-card" class="btn btn-primary">儲存修改 (Ctrl+S)</button>
-                <button type="button" id="btn-move-card" class="btn">⇄ 移至其他卡庫</button>
-                <button type="button" id="btn-delete-card" class="btn btn-danger">刪除卡片</button>
-              </div>
-            </div>
-
-            <form id="card-edit-form" class="editor-form">
-              <div class="field-group">
-                <label for="edit-card-title">知識卡標題 *</label>
-                <input type="text" id="edit-card-title" name="title" class="input" required maxlength="200">
-              </div>
-
-              <div class="meta-grid">
-                <div class="field-group">
-                  <label for="edit-card-tags">分類標籤（以逗號分隔）</label>
-                  <input type="text" id="edit-card-tags" name="tags" class="input" placeholder="例如：JavaScript, 非同步, 演算法">
-                </div>
-                <div class="field-group">
-                  <label for="edit-card-source">學習來源／檔案參考</label>
-                  <input type="text" id="edit-card-source" name="source" class="input" placeholder="例如：src/index.js:15-40 或章節名稱">
-                </div>
-                <div class="checkbox-row">
-                  <input type="checkbox" id="edit-card-pinned" name="pinned">
-                  <label for="edit-card-pinned">★ 置頂重點</label>
-                </div>
-              </div>
-
-              <div class="field-group">
-                <div class="content-header-row">
-                  <label for="edit-card-content">知識卡內文（支援 Markdown 語法與程式碼區塊）</label>
-                  <div class="mode-tabs" role="group" aria-label="內文編輯預覽版面">
-                    <button type="button" id="layout-edit-btn" class="tab-btn btn-sm" aria-pressed="false">純編輯</button>
-                    <button type="button" id="layout-split-btn" class="tab-btn btn-sm" aria-pressed="true">並排預覽</button>
-                    <button type="button" id="layout-preview-btn" class="tab-btn btn-sm" aria-pressed="false">純預覽</button>
-                  </div>
-                </div>
-
-                <div id="content-workspace" class="content-workspace" data-layout="split">
-                  <textarea
-                    id="edit-card-content"
-                    name="content"
-                    class="textarea content-textarea"
-                    placeholder="在此輸入學習筆記重點、概念整理或程式碼範例…"
-                  ></textarea>
-                  <div id="card-markdown-preview" class="markdown-preview markdown-body" aria-label="Markdown 渲染預覽"></div>
-                </div>
-              </div>
-            </form>
-          </div>
-        </section>
-      </section>
-
-      <!-- AI 知識卡檢索問答工作區 -->
-      <section id="qa-view" class="qa-view" aria-label="AI 知識卡檢索與問答" ${isStandaloneQa ? '' : 'hidden'}>
-        <div class="qa-toolbar">
-          <div class="qa-scope-group">
-            <label for="qa-scope-select">檢索範圍：</label>
-            <select id="qa-scope-select" class="select qa-scope-select"></select>
-            <span id="qa-provider-pill" class="qa-status-pill">模型：自動偵測</span>
-          </div>
-          <div class="header-controls">
-            <button type="button" id="btn-clear-qa" class="btn btn-sm">清空對話</button>
-            <button type="button" id="btn-open-ai-settings" class="btn btn-sm">⚙ AI 模型設定</button>
-          </div>
-        </div>
-
-        <div id="qa-messages" class="qa-messages">
-          <div id="qa-welcome" class="qa-welcome">
-            <h2>✨ 透過 AI 大模型檢索您的知識卡並回答問題</h2>
-            <p>系統會先從選定的知識卡庫中進行「中英程式碼混合檢索 + AI 語意篩選」，挑出最相關的知識卡作為依據來回答問題，並附上可點擊跳轉的來源卡片。</p>
-            <div class="qa-suggestions">
-              <button type="button" class="btn btn-sm" data-sample-question="幫我整理目前知識卡庫裡所有的重點主題有哪些？">整理卡庫內所有重點主題</button>
-              <button type="button" class="btn btn-sm" data-sample-question="git restore 跟 git revert 有什麼差別？什麼時候該用哪一個？">git restore 與 revert 差異</button>
-              <button type="button" class="btn btn-sm" data-sample-question="JavaScript 的 Microtask 與 Macrotask 執行順序是什麼？">Microtask 與 Macrotask 順序</button>
-            </div>
-          </div>
-        </div>
-
-        <form id="qa-form" class="qa-composer" aria-label="向知識卡庫提問">
-          <div class="qa-input-wrap">
-            <label for="qa-input" class="visually-hidden">輸入問題向知識卡庫提問</label>
-            <textarea
-              id="qa-input"
-              name="question"
-              class="textarea qa-textarea"
-              placeholder="輸入想查詢的學習問題（按 Enter 送出提問，Shift+Enter 換行，支援中文輸入法選字）…"
-              rows="2"
-            ></textarea>
-          </div>
-          <button type="submit" id="btn-send-qa" class="btn btn-primary">檢索並提問</button>
-        </form>
-      </section>
+      </div>
     </main>
   </div>
 
-  <!-- 原生 Modal Dialog 1：新增知識卡 -->
-  <dialog id="add-card-dialog" aria-labelledby="add-card-dialog-title">
-    <h1 id="add-card-dialog-title">新增知識卡</h1>
-    <form id="add-card-form" method="dialog" class="editor-form">
-      <div class="field-group">
-        <label for="new-card-title">知識卡標題 *</label>
-        <input type="text" id="new-card-title" name="title" class="input" required autofocus maxlength="200" placeholder="例如：React useEffect 清理函式時機">
-      </div>
-      <div class="field-group">
-        <label for="new-card-tags">分類標籤（以逗號分隔）</label>
-        <input type="text" id="new-card-tags" name="tags" class="input" placeholder="例如：React, Hooks, 前端">
-      </div>
-      <div class="field-group">
-        <label for="new-card-source">學習來源／參考出處</label>
-        <input type="text" id="new-card-source" name="source" class="input" placeholder="選填，例如檔案路徑或教材章節">
-      </div>
-      <div class="checkbox-row">
-        <input type="checkbox" id="new-card-pinned" name="pinned">
-        <label for="new-card-pinned">★ 標記為置頂重點</label>
-      </div>
-      <div class="field-group">
-        <label for="new-card-content">知識卡內文（支援 Markdown）</label>
-        <textarea id="new-card-content" name="content" class="textarea" rows="6" placeholder="輸入學習到的筆記內容…"></textarea>
-      </div>
-      <div class="dialog-actions">
-        <button type="submit" value="cancel" formnovalidate class="btn">取消</button>
-        <button type="submit" value="create" class="btn btn-primary">建立知識卡</button>
-      </div>
-    </form>
-  </dialog>
-
-  <!-- 原生 Modal Dialog 2：編輯知識卡庫資訊 -->
+  <!-- 原生 Modal Dialog 1：編輯知識卡庫資訊 -->
   <dialog id="edit-deck-dialog" aria-labelledby="edit-deck-dialog-title">
     <h1 id="edit-deck-dialog-title">編輯知識卡庫名稱與說明</h1>
     <form id="edit-deck-form" method="dialog" class="editor-form">
@@ -262,7 +243,7 @@ function buildKnowledgeCardsHtml(params) {
     </form>
   </dialog>
 
-  <!-- 原生 Modal Dialog 3：移動知識卡至其他知識卡庫 -->
+  <!-- 原生 Modal Dialog 2：移動知識卡至其他知識卡庫 -->
   <dialog id="move-card-dialog" aria-labelledby="move-card-dialog-title">
     <h1 id="move-card-dialog-title">移動知識卡至其他知識卡庫</h1>
     <form id="move-card-form" method="dialog" class="editor-form">
@@ -272,8 +253,8 @@ function buildKnowledgeCardsHtml(params) {
       </div>
       <div id="new-target-deck-group" class="field-group" hidden>
         <label for="new-target-deck-name">新知識卡庫名稱 *</label>
-        <input type="text" id="new-target-deck-name" class="input" placeholder="例如：進階演算法筆記">
-        <p class="hint-text">將在目前資料夾自動建立新的 .kcards 檔案並把此知識卡移入。</p>
+        <input type="text" id="new-target-deck-name" class="input" placeholder="例如：數位 IC 時序筆記">
+        <p class="hint-text">將在統一存放資料夾自動建立新的 .kcards 檔案並把此知識卡移入。</p>
       </div>
       <div class="dialog-actions">
         <button type="submit" value="cancel" formnovalidate class="btn">取消</button>
@@ -282,7 +263,7 @@ function buildKnowledgeCardsHtml(params) {
     </form>
   </dialog>
 
-  <!-- 原生 Modal Dialog 4：刪除確認（預設焦點置於安全的「取消」按鈕） -->
+  <!-- 原生 Modal Dialog 3：刪除確認（預設焦點置於安全的「取消」按鈕） -->
   <dialog id="confirm-delete-dialog" aria-labelledby="confirm-delete-title">
     <h1 id="confirm-delete-title">確認刪除</h1>
     <p id="confirm-delete-desc" class="hint-text"></p>
@@ -292,62 +273,37 @@ function buildKnowledgeCardsHtml(params) {
     </form>
   </dialog>
 
-  <!-- 原生 Modal Dialog 5：AI 大模型設定 -->
-  <dialog id="ai-settings-dialog" aria-labelledby="ai-settings-title">
-    <h1 id="ai-settings-title">AI 大模型與檢索設定</h1>
-    <form id="ai-settings-form" method="dialog" class="editor-form">
-      <div class="field-group">
-        <label for="ai-provider-select">AI 模型提供者</label>
-        <select id="ai-provider-select" class="select" autofocus>
-          <option value="auto">自動選擇 (優先已設定金鑰 / 本機模型 / VS Code 內建模型)</option>
-          <option value="vscode-lm">VS Code 內建語言模型 (vscode.lm，如 Copilot)</option>
-          <option value="openai-compatible">OpenAI 相容 API (OpenAI / Ollama / LM Studio / DeepSeek)</option>
-          <option value="gemini">Google Gemini API (generativelanguage.googleapis.com)</option>
-        </select>
+  <!-- 原生 Modal Dialog 4：翻卡複習模式（Active Recall Study Mode） -->
+  <dialog id="review-dialog" class="review-dialog" aria-labelledby="review-dialog-title">
+    <div class="review-top-row">
+      <h1 id="review-dialog-title">🎓 知識卡翻卡複習</h1>
+      <span id="review-progress-text" class="ext-badge">1 / 1</span>
+    </div>
+    <div class="review-card-box">
+      <h2 id="review-card-title" class="review-question-title"></h2>
+      <div id="review-card-tags" class="tag-list"></div>
+      <hr>
+      <div id="review-answer-placeholder" class="review-placeholder">
+        <p>先回想這張知識卡的重點內容，再點擊下方「顯示內文解答」（或按空白鍵）核對。</p>
       </div>
-
-      <div class="field-group">
-        <label for="ai-baseurl-input">OpenAI 相容 Base URL（本機 Ollama 可填 http://127.0.0.1:11434/v1）</label>
-        <input type="url" id="ai-baseurl-input" class="input" autocorrect="off" autocapitalize="none" spellcheck="false">
-      </div>
-
-      <div class="field-group">
-        <label for="ai-model-input">指定模型名稱（留空自動使用預設值，如 gpt-4o-mini / gemini-2.5-flash）</label>
-        <input type="text" id="ai-model-input" class="input" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="例如：gpt-4o-mini、qwen2.5:7b、gemini-2.5-flash">
-      </div>
-
-      <div class="field-group">
-        <label for="ai-max-cards-input">單次問答最多引用幾張知識卡 (1–20)</label>
-        <input type="number" id="ai-max-cards-input" class="input" min="1" max="20" value="6">
-      </div>
-
-      <div class="checkbox-row">
-        <input type="checkbox" id="ai-use-llm-check" checked>
-        <label for="ai-use-llm-check">啟用 AI 大模型兩階段語意檢索（先由大模型篩選相關卡片，再生成回答）</label>
-      </div>
-
-      <div class="field-group">
-        <label for="ai-openai-key-input">OpenAI 相容 API Key（加密存入 VS Code SecretStorage，留空不變）</label>
-        <input type="password" id="ai-openai-key-input" class="input" autocomplete="new-password" placeholder="輸入新金鑰，或輸入 CLEAR 清除已存金鑰">
-      </div>
-
-      <div class="field-group">
-        <label for="ai-gemini-key-input">Google Gemini API Key（加密存入 VS Code SecretStorage，留空不變）</label>
-        <input type="password" id="ai-gemini-key-input" class="input" autocomplete="new-password" placeholder="輸入新金鑰，或輸入 CLEAR 清除已存金鑰">
-      </div>
-
-      <p id="ai-key-status-hint" class="hint-text"></p>
-
-      <div class="dialog-actions">
-        <button type="submit" value="cancel" formnovalidate class="btn">取消</button>
-        <button type="submit" value="save" class="btn btn-primary">儲存 AI 設定</button>
-      </div>
-    </form>
+      <div id="review-card-answer" class="markdown-body review-answer-body" hidden></div>
+    </div>
+    <div class="review-controls">
+      <button type="button" id="btn-review-prev" class="btn">← 上一張</button>
+      <button type="button" id="btn-review-flip" class="btn btn-primary" autofocus>顯示內文解答 (Space)</button>
+      <button type="button" id="btn-review-next" class="btn">下一張 →</button>
+      <button type="button" id="btn-review-edit" class="btn">載入編輯</button>
+      <form method="dialog">
+        <button type="submit" value="close" class="btn">結束複習</button>
+      </form>
+    </div>
   </dialog>
 
   <div id="toast-status" class="toast-status" role="status" aria-live="polite" hidden></div>
 
+  <script nonce="${nonce}" src="${tableScriptUri}"></script>
   <script nonce="${nonce}" src="${mdScriptUri}"></script>
+  <script nonce="${nonce}" src="${imeScriptUri}"></script>
   <script nonce="${nonce}" src="${appScriptUri}"></script>
 </body>
 </html>`;

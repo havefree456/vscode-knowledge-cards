@@ -14,6 +14,10 @@ const {
   ensureKcardsFileName,
 } = require('./deckModel');
 const {
+  DEFAULT_STORAGE_FOLDER,
+  resolveStorageFolder,
+  ensureStorageFolderExists,
+  isPathInside,
   loadAllWorkspaceDecks,
   readDeckRecord,
   mutateDeckAtUri,
@@ -21,23 +25,25 @@ const {
   createDeckFile,
   moveDeckFile,
   deleteDeckFile,
+  updateStorageFolderSetting,
 } = require('./workspaceDecks');
 const {
   DeckTreeItem,
   CardTreeItem,
   KnowledgeCardsTreeProvider,
+  formatLocalTime,
 } = require('./explorerView');
 const {
   DECK_EDITOR_VIEW_TYPE,
   DeckEditorProvider,
 } = require('./deckEditorProvider');
-const { AiQaPanelManager } = require('./aiQaPanel');
-const { configureAiInteractive } = require('./aiService');
+const { ImeHostService } = require('./imeHostService');
+const { normalizeTablesInText } = require('../media/tableNormalizer');
 
 const LAST_USED_DECK_KEY = 'knowledgeCards.lastUsedDeckUri';
 
 /**
- * 從命令參數（Uri、DeckTreeItem 或 undefined）解析目標知識卡庫 Uri
+ * 從命令參數解析目標知識卡庫 Uri
  * @param {unknown} arg
  * @param {{ promptTitle?: string, allowCreate?: boolean, context: vscode.ExtensionContext }} options
  * @returns {Promise<vscode.Uri | null>}
@@ -77,14 +83,14 @@ async function resolveTargetDeckUri(arg, options) {
 
   if (options.allowCreate) {
     items.push({
-      label: '$(new-file) ＋ 建立新的知識卡庫 (.kcards)…',
-      description: '建立新檔案並使用',
+      label: '$(new-file) ＋ 在統一資料夾建立新知識卡庫 (.kcards)…',
+      description: `存放於 ${resolveStorageFolder().displayPath}`,
       createNew: true,
     });
   }
 
   if (items.length === 0) {
-    vscode.window.showInformationMessage('目前工作區尚無 .kcards 知識卡庫檔案，請先新增知識卡庫。');
+    vscode.window.showInformationMessage('目前統一存放資料夾中尚無 .kcards 知識卡庫，請先新增知識卡庫。');
     return null;
   }
 
@@ -101,22 +107,23 @@ async function resolveTargetDeckUri(arg, options) {
 }
 
 /**
- * 互動式建立新 .kcards 知識卡庫檔案
+ * 在統一存放資料夾建立新 .kcards 知識卡庫檔案
  * @param {{ openAfterCreate?: boolean, sampleData?: boolean }} [opts]
  * @returns {Promise<vscode.Uri | null>}
  */
 async function promptAndCreateDeck(opts = {}) {
   const openAfterCreate = opts.openAfterCreate ?? true;
   const isSample = Boolean(opts.sampleData);
+  const storage = resolveStorageFolder();
 
   let deckName = '程式開發學習筆記（範例）';
   let description = '';
 
   if (!isSample) {
     const inputName = await vscode.window.showInputBox({
-      title: '新增知識卡庫 (.kcards)',
-      prompt: '請輸入知識卡庫名稱（例如：演算法筆記、React 學習卡庫）',
-      placeHolder: '我的學習知識卡庫',
+      title: `新增知識卡庫（統一存放於 ${storage.displayPath}/）`,
+      prompt: '請輸入知識卡庫名稱（亦可輸入子資料夾如 verilog/axi-notes）',
+      placeHolder: '例如：數位邏輯設計筆記',
       validateInput: (val) => (!val || !val.trim() ? '知識卡庫名稱不可為空白' : null),
     });
     if (!inputName) return null;
@@ -125,54 +132,26 @@ async function promptAndCreateDeck(opts = {}) {
     const inputDesc = await vscode.window.showInputBox({
       title: '知識卡庫說明（選填）',
       prompt: '輸入簡短主題說明，可直接按 Enter 略過',
-      placeHolder: '記錄課堂、文件或專案實作學到的核心觀念',
+      placeHolder: '記錄學習過程中的重點整理、規格表與程式碼摘錄',
     });
     if (inputDesc === undefined) return null;
     description = inputDesc.trim();
   }
 
-  const defaultFileName = ensureKcardsFileName(isSample ? 'study-sample' : deckName);
-  const folders = vscode.workspace.workspaceFolders;
-  /** @type {vscode.Uri | undefined} */
-  let targetUri;
+  await ensureStorageFolderExists();
 
-  if (folders && folders.length > 0) {
-    let baseFolderUri = folders[0].uri;
-    if (folders.length > 1) {
-      const pickedFolder = await vscode.window.showWorkspaceFolderPick({
-        placeHolder: '選擇要存放知識卡庫的工作區資料夾',
-      });
-      if (!pickedFolder) return null;
-      baseFolderUri = pickedFolder.uri;
-    }
+  const rawPath = isSample ? 'study-sample' : deckName;
+  const segments = rawPath
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (segments.length === 0) return null;
 
-    const relPathInput = await vscode.window.showInputBox({
-      title: '知識卡庫檔案相對路徑 (.kcards)',
-      prompt: '可指定子資料夾路徑（例如 notes/js-study.kcards），副檔名將自動設為 .kcards',
-      value: defaultFileName,
-      ignoreFocusOut: true,
-    });
-    if (!relPathInput) return null;
+  const displayTitle = segments[segments.length - 1].replace(/\.kcards$/i, '') || '知識卡庫';
+  segments[segments.length - 1] = ensureKcardsFileName(segments[segments.length - 1]);
+  const targetUri = vscode.Uri.joinPath(storage.uri, ...segments);
 
-    const segments = relPathInput
-      .replace(/\\/g, '/')
-      .split('/')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (segments.length === 0) return null;
-    segments[segments.length - 1] = ensureKcardsFileName(segments[segments.length - 1]);
-    targetUri = vscode.Uri.joinPath(baseFolderUri, ...segments);
-  } else {
-    targetUri = await vscode.window.showSaveDialog({
-      title: '儲存新知識卡庫 (.kcards)',
-      defaultUri: vscode.Uri.file(defaultFileName),
-      filters: { '知識卡庫 (Knowledge Cards)': ['kcards'] },
-    });
-  }
-
-  if (!targetUri) return null;
-
-  // 檢查是否已存在同名檔案，避免意外覆寫既有卡庫
   let exists = false;
   try {
     await vscode.workspace.fs.stat(targetUri);
@@ -183,7 +162,7 @@ async function promptAndCreateDeck(opts = {}) {
 
   if (exists) {
     const overwrite = await vscode.window.showWarningMessage(
-      `檔案「${vscode.workspace.asRelativePath(targetUri)}」已存在，是否覆寫？`,
+      `統一資料夾中已存在「${segments.join('/')}」，是否覆寫？`,
       { modal: true },
       '覆寫',
     );
@@ -192,7 +171,7 @@ async function promptAndCreateDeck(opts = {}) {
 
   const deck = isSample
     ? createSampleDeckData()
-    : createEmptyDeck({ name: deckName, description });
+    : createEmptyDeck({ name: displayTitle, description });
 
   await createDeckFile(targetUri, deck);
 
@@ -203,25 +182,69 @@ async function promptAndCreateDeck(opts = {}) {
 }
 
 /**
+ * 將知識卡庫匯出為標準 Markdown 文件
+ * @param {import('./deckModel').KnowledgeDeck} deck
+ * @returns {string}
+ */
+function buildMarkdownExport(deck) {
+  const lines = [
+    `# ${deck.library.name}`,
+    '',
+  ];
+  if (deck.library.description) {
+    lines.push(`> ${deck.library.description}`, '');
+  }
+  lines.push(
+    `- 知識卡數量：${deck.cards.length} 張`,
+    `- 卡庫建立時間：${formatLocalTime(deck.library.createdAt)}`,
+    `- 卡庫上次修改：${formatLocalTime(deck.library.updatedAt)}`,
+    '',
+    '---',
+    '',
+  );
+
+  for (const card of deck.cards) {
+    lines.push(`## ${card.pinned ? '★ ' : ''}${card.title}`, '');
+    const meta = [
+      `建立時間：${formatLocalTime(card.createdAt)}`,
+      `上次修改：${formatLocalTime(card.updatedAt)}`,
+    ];
+    if (card.tags.length > 0) meta.push(`標籤：${card.tags.map((t) => `#${t}`).join(' ')}`);
+    if (card.source) meta.push(`來源：\`${card.source}\``);
+    lines.push(`*${meta.join(' ｜ ')}*`, '');
+    if (card.content.trim()) {
+      lines.push(card.content.trim(), '');
+    }
+    lines.push('---', '');
+  }
+  return lines.join('\n');
+}
+
+/**
  * @param {vscode.ExtensionContext} context
  */
 function activate(context) {
+  const imeService = new ImeHostService(context);
   const treeProvider = new KnowledgeCardsTreeProvider();
-  const deckEditorProvider = new DeckEditorProvider(context, {
+  const deckEditorProvider = new DeckEditorProvider(context, imeService, {
     onTreeChanged: () => treeProvider.scheduleRefresh(),
-  });
-  const aiQaManager = new AiQaPanelManager(context, {
-    openCardInDeck: async (uri, cardId) => {
-      await deckEditorProvider.openDeckInEditor(uri, { cardId, tab: 'studio' });
-    },
-    onAiConfigSaved: async () => {
-      await deckEditorProvider.broadcastSharedRefresh();
-    },
   });
 
   const treeView = vscode.window.createTreeView('knowledgeCards.explorer', {
     treeDataProvider: treeProvider,
     showCollapseAll: true,
+  });
+  treeProvider.attachTreeView(treeView);
+
+  const cfgSub = vscode.workspace.onDidChangeConfiguration((e) => {
+    if (e.affectsConfiguration('knowledgeCards.chineseIme')) {
+      deckEditorProvider.broadcastImeConfig();
+    } else if (
+      e.affectsConfiguration('knowledgeCards.storageFolder') ||
+      e.affectsConfiguration('knowledgeCards.autoNormalizePastedTables')
+    ) {
+      deckEditorProvider.broadcastSharedRefresh();
+    }
   });
 
   /**
@@ -231,16 +254,16 @@ function activate(context) {
   const register = (id, handler) => vscode.commands.registerCommand(id, handler);
 
   context.subscriptions.push(
+    cfgSub,
     treeProvider,
     treeView,
     deckEditorProvider,
-    aiQaManager,
     vscode.window.registerCustomEditorProvider(DECK_EDITOR_VIEW_TYPE, deckEditorProvider, {
       supportsMultipleEditorsPerDocument: false,
       webviewOptions: { retainContextWhenHidden: true },
     }),
 
-    // 1. 新增知識卡庫
+    // 1. 新增知識卡庫（統一存放於 storageFolder）
     register('knowledgeCards.createDeck', async () => {
       const uri = await promptAndCreateDeck({ openAfterCreate: true });
       if (uri) {
@@ -258,15 +281,176 @@ function activate(context) {
       }
     }),
 
-    // 3. 開啟知識卡庫視覺編輯器
+    // 3. 設定統一存放知識卡庫的資料夾（支援資料夾對話框選擇、手動路徑與一鍵搬移既有卡庫）
+    register('knowledgeCards.selectStorageFolder', async () => {
+      const current = resolveStorageFolder();
+      const action = await vscode.window.showQuickPick(
+        [
+          {
+            label: '$(folder-opened) 瀏覽並選擇存放資料夾…',
+            description: `目前：${current.displayPath}`,
+            detail: '可選擇工作區內的子資料夾，或工作區外的跨專案共用資料夾',
+            value: 'browse',
+          },
+          {
+            label: '$(edit) 手動輸入資料夾路徑…',
+            description: current.rawSetting,
+            detail: '輸入相對路徑（如 knowledge-cards）或完整絕對路徑',
+            value: 'input',
+          },
+          {
+            label: `$(discard) 重設為預設資料夾 (${DEFAULT_STORAGE_FOLDER})`,
+            detail: '存放在根目錄下的 knowledge-cards 資料夾',
+            value: 'reset',
+          },
+        ],
+        {
+          title: '統一管理知識卡庫 — 設定存放資料夾',
+          placeHolder: `目前統一存放位置：${current.uri.fsPath}`,
+        },
+      );
+
+      if (!action) return;
+
+      /** @type {string | undefined} */
+      let nextSetting;
+
+      if (action.value === 'reset') {
+        nextSetting = DEFAULT_STORAGE_FOLDER;
+      } else if (action.value === 'input') {
+        const typed = await vscode.window.showInputBox({
+          title: '輸入知識卡庫統一存放資料夾路徑',
+          value: current.rawSetting,
+          prompt: '相對路徑將建立於工作區根目錄下；絕對路徑可用於多專案共用同一卡庫目錄',
+          validateInput: (v) => (!v || !v.trim() ? '路徑不可為空白' : null),
+        });
+        if (!typed) return;
+        nextSetting = typed.trim();
+      } else if (action.value === 'browse') {
+        const picked = await vscode.window.showOpenDialog({
+          title: '選擇統一存放知識卡庫 (.kcards) 的資料夾',
+          defaultUri: current.uri,
+          canSelectFiles: false,
+          canSelectFolders: true,
+          canSelectMany: false,
+          openLabel: '設為知識卡庫資料夾',
+        });
+        if (!picked || picked.length === 0) return;
+
+        const chosenFsPath = picked[0].fsPath;
+        const wsRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        if (wsRoot && isPathInside(chosenFsPath, wsRoot)) {
+          nextSetting = path.relative(wsRoot, chosenFsPath).replace(/\\/g, '/');
+        } else if (wsRoot && path.normalize(chosenFsPath).toLowerCase() === path.normalize(wsRoot).toLowerCase()) {
+          nextSetting = '.';
+        } else {
+          nextSetting = chosenFsPath;
+        }
+      }
+
+      if (!nextSetting) return;
+      const updated = await updateStorageFolderSetting(nextSetting);
+      treeProvider.refresh();
+      await deckEditorProvider.broadcastSharedRefresh();
+      vscode.window.showInformationMessage(`知識卡庫統一存放資料夾已設為「${updated.displayPath}」。`);
+    }),
+
+    // 4. 跨卡庫全域搜尋所有知識卡 (Ctrl+Alt+F)
+    register('knowledgeCards.searchAllCards', async () => {
+      const records = await loadAllWorkspaceDecks();
+      /** @type {Array<{ label: string, description: string, detail: string, deckUri: vscode.Uri, cardId: string }>} */
+      const items = [];
+
+      for (const rec of records) {
+        if (rec.parseError) continue;
+        for (const card of rec.deck.cards) {
+          const tagsStr = card.tags.length > 0 ? card.tags.map((t) => `#${t}`).join(' ') : '';
+          const snippet = card.content.replace(/\s+/g, ' ').trim().slice(0, 120);
+          items.push({
+            label: `${card.pinned ? '$(pinned) ' : '$(note) '}${card.title}`,
+            description: `${rec.deck.library.name}${tagsStr ? ` · ${tagsStr}` : ''}`,
+            detail: snippet || '（無內文）',
+            deckUri: rec.uri,
+            cardId: card.id,
+          });
+        }
+      }
+
+      if (items.length === 0) {
+        vscode.window.showInformationMessage('目前所有知識卡庫中尚無任何知識卡。');
+        return;
+      }
+
+      const picked = await vscode.window.showQuickPick(items, {
+        title: `搜尋知識卡（共 ${items.length} 張）`,
+        placeHolder: '輸入關鍵字搜尋標題、卡庫、標籤或筆記內文…',
+        matchOnDescription: true,
+        matchOnDetail: true,
+      });
+
+      if (picked) {
+        await deckEditorProvider.openDeckInEditor(picked.deckUri, { cardId: picked.cardId });
+      }
+    }),
+
+    // 5. 切換內建中文輸入法開關
+    register('knowledgeCards.toggleChineseIme', async () => {
+      const cfg = vscode.workspace.getConfiguration('knowledgeCards.chineseIme');
+      const current = cfg.get('enabled', true);
+      await imeService.setEnabled(!current);
+      deckEditorProvider.broadcastImeConfig();
+      vscode.window.showInformationMessage(
+        !current ? '已啟用知識卡庫內建中文輸入法。' : '已停用知識卡庫內建中文輸入法。',
+      );
+    }),
+
+    // 6. 複製知識卡庫檔案路徑（方便在 Claude Code CLI / ChipAgents 直接引用）
+    register('knowledgeCards.copyDeckPath', async (arg) => {
+      const uri = await resolveTargetDeckUri(arg, { context, promptTitle: '選擇要複製路徑的知識卡庫' });
+      if (!uri) return;
+
+      const wsFolder = vscode.workspace.getWorkspaceFolder(uri);
+      const copyStr = wsFolder
+        ? vscode.workspace.asRelativePath(uri, false).replace(/\\/g, '/')
+        : uri.fsPath;
+      await vscode.env.clipboard.writeText(copyStr);
+      vscode.window.showInformationMessage(`已複製卡庫路徑：${copyStr}`);
+    }),
+
+    // 7. 匯出知識卡庫為 Markdown (.md)
+    register('knowledgeCards.exportMarkdown', async (arg) => {
+      const uri = await resolveTargetDeckUri(arg, { context, promptTitle: '選擇要匯出為 Markdown 的知識卡庫' });
+      if (!uri) return;
+
+      const rec = await readDeckRecord(uri);
+      if (rec.parseError) {
+        vscode.window.showErrorMessage(rec.parseError);
+        return;
+      }
+
+      const defaultMdName = uri.fsPath.replace(/\.kcards$/i, '.md');
+      const saveUri = await vscode.window.showSaveDialog({
+        title: '匯出知識卡庫為 Markdown',
+        defaultUri: vscode.Uri.file(defaultMdName),
+        filters: { Markdown: ['md'] },
+      });
+      if (!saveUri) return;
+
+      const mdText = buildMarkdownExport(rec.deck);
+      await vscode.workspace.fs.writeFile(saveUri, Buffer.from(mdText, 'utf8'));
+      const doc = await vscode.workspace.openTextDocument(saveUri);
+      await vscode.window.showTextDocument(doc);
+    }),
+
+    // 8. 開啟知識卡庫視覺編輯器
     register('knowledgeCards.openDeck', async (arg) => {
       const uri = await resolveTargetDeckUri(arg, { context, promptTitle: '開啟知識卡庫' });
       if (!uri) return;
       await context.workspaceState.update(LAST_USED_DECK_KEY, uri.toString());
-      await deckEditorProvider.openDeckInEditor(uri, { tab: 'studio' });
+      await deckEditorProvider.openDeckInEditor(uri);
     }),
 
-    // 4. 切換為視覺編輯器 / 純文字 JSON 檢視
+    // 9. 切換為視覺編輯器 / 純文字 JSON 檢視
     register('knowledgeCards.openVisualEditor', async (arg) => {
       const uri = await resolveTargetDeckUri(arg, { context });
       if (uri) {
@@ -281,7 +465,7 @@ function activate(context) {
       }
     }),
 
-    // 5. 編輯知識卡庫名稱與說明
+    // 10. 編輯知識卡庫名稱與說明
     register('knowledgeCards.editDeckMeta', async (arg) => {
       const uri = await resolveTargetDeckUri(arg, { context, promptTitle: '選擇要編輯資訊的知識卡庫' });
       if (!uri) return;
@@ -313,45 +497,35 @@ function activate(context) {
       vscode.window.showInformationMessage(`已更新知識卡庫「${nextName.trim()}」的資訊。`);
     }),
 
-    // 6. 移動知識卡庫位置 (.kcards 檔案搬移／重新命名路徑)
+    // 11. 移動知識卡庫位置（預設相對於統一存放資料夾）
     register('knowledgeCards.moveDeck', async (arg) => {
       const sourceUri = await resolveTargetDeckUri(arg, { context, promptTitle: '選擇要移動位置的知識卡庫' });
       if (!sourceUri) return;
 
-      const folders = vscode.workspace.workspaceFolders;
-      /** @type {vscode.Uri | undefined} */
-      let targetUri;
+      const storage = resolveStorageFolder();
+      const currentRel = isPathInside(sourceUri.fsPath, storage.uri.fsPath)
+        ? path.relative(storage.uri.fsPath, sourceUri.fsPath).replace(/\\/g, '/')
+        : path.basename(sourceUri.fsPath);
 
-      if (folders && folders.length > 0) {
-        const wsFolder = vscode.workspace.getWorkspaceFolder(sourceUri) ?? folders[0];
-        const currentRel = path.relative(wsFolder.uri.fsPath, sourceUri.fsPath).replace(/\\/g, '/');
+      const newRelInput = await vscode.window.showInputBox({
+        title: `移動知識卡庫（相對於統一資料夾 ${storage.displayPath}/）`,
+        prompt: '輸入新檔名或子資料夾路徑（例如 archive/old-notes.kcards）；若原檔在外部，直接按 Enter 即可歸入統一資料夾',
+        value: currentRel,
+        ignoreFocusOut: true,
+        validateInput: (val) => (!val || !val.trim() ? '請輸入目標路徑' : null),
+      });
+      if (!newRelInput) return;
 
-        const newRelInput = await vscode.window.showInputBox({
-          title: '移動知識卡庫至新位置 (.kcards)',
-          prompt: `輸入相對於「${wsFolder.name}」的新資料夾與檔名路徑（若資料夾不存在將自動建立）`,
-          value: currentRel,
-          ignoreFocusOut: true,
-          validateInput: (val) => (!val || !val.trim() ? '請輸入目標路徑' : null),
-        });
-        if (!newRelInput) return;
+      const parts = newRelInput
+        .replace(/\\/g, '/')
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.length === 0) return;
+      parts[parts.length - 1] = ensureKcardsFileName(parts[parts.length - 1]);
+      const targetUri = vscode.Uri.joinPath(storage.uri, ...parts);
 
-        const parts = newRelInput
-          .replace(/\\/g, '/')
-          .split('/')
-          .map((s) => s.trim())
-          .filter(Boolean);
-        if (parts.length === 0) return;
-        parts[parts.length - 1] = ensureKcardsFileName(parts[parts.length - 1]);
-        targetUri = vscode.Uri.joinPath(wsFolder.uri, ...parts);
-      } else {
-        targetUri = await vscode.window.showSaveDialog({
-          title: '選擇知識卡庫移動後的新位置',
-          defaultUri: sourceUri,
-          filters: { '知識卡庫 (Knowledge Cards)': ['kcards'] },
-        });
-      }
-
-      if (!targetUri || targetUri.toString() === sourceUri.toString()) {
+      if (targetUri.toString() === sourceUri.toString()) {
         return;
       }
 
@@ -361,7 +535,7 @@ function activate(context) {
         treeProvider.scheduleRefresh();
         await deckEditorProvider.broadcastSharedRefresh();
         vscode.window.showInformationMessage(
-          `已將知識卡庫移動至「${vscode.workspace.asRelativePath(targetUri)}」。`,
+          `已將知識卡庫移動至「${storage.displayPath}/${parts.join('/')}」。`,
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -369,7 +543,7 @@ function activate(context) {
       }
     }),
 
-    // 7. 刪除知識卡庫
+    // 12. 刪除知識卡庫
     register('knowledgeCards.deleteDeck', async (arg, opts = {}) => {
       const uri = await resolveTargetDeckUri(arg, { context, promptTitle: '選擇要刪除的知識卡庫' });
       if (!uri) return;
@@ -395,7 +569,7 @@ function activate(context) {
       }
     }),
 
-    // 8. 新增知識卡（命令列或側邊欄觸發）
+    // 13. 新增知識卡（開啟目標卡庫並切到左側建立模式，支援內建中文輸入法與多行表格貼上）
     register('knowledgeCards.addCard', async (arg) => {
       const deckUri = await resolveTargetDeckUri(arg, {
         context,
@@ -404,38 +578,11 @@ function activate(context) {
       });
       if (!deckUri) return;
 
-      const title = await vscode.window.showInputBox({
-        title: '新增知識卡 — 標題',
-        prompt: '請輸入知識卡標題',
-        placeHolder: '例如：Binary Search 邊界條件整理',
-        validateInput: (v) => (!v || !v.trim() ? '知識卡標題不可為空白' : null),
-      });
-      if (!title) return;
-
-      const content = await vscode.window.showInputBox({
-        title: '新增知識卡 — 內文摘要（開啟後可在編輯器撰寫完整多行 Markdown）',
-        prompt: '輸入初步筆記內容，或直接按 Enter 進入視覺編輯器撰寫完整內容',
-        placeHolder: '輸入筆記重點…',
-      });
-      if (content === undefined) return;
-
-      const tags = await vscode.window.showInputBox({
-        title: '新增知識卡 — 標籤（選填，逗號分隔）',
-        placeHolder: '演算法, 二分搜尋',
-      });
-      if (tags === undefined) return;
-
-      const card = await mutateDeckAtUri(deckUri, (deck) => {
-        const added = addCardToDeck(deck, { title, content, tags });
-        return { deck: added.deck, result: added.card };
-      });
-
       await context.workspaceState.update(LAST_USED_DECK_KEY, deckUri.toString());
-      treeProvider.scheduleRefresh();
-      await deckEditorProvider.openDeckInEditor(deckUri, { cardId: card.id, tab: 'studio' });
+      await deckEditorProvider.openDeckInEditor(deckUri, { createMode: true });
     }),
 
-    // 9. 學習過程快速摘錄：從目前編輯器選取文字建立知識卡 (Ctrl+Alt+K)
+    // 14. 學習過程快速摘錄：從編輯器選取文字建立知識卡 (Ctrl+Alt+K，亦自動修復 CLI 框線表格)
     register('knowledgeCards.captureSelection', async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor || editor.selection.isEmpty) {
@@ -449,7 +596,7 @@ function activate(context) {
         return;
       }
 
-      const relDocPath = vscode.workspace.asRelativePath(editor.document.uri, false);
+      const relDocPath = vscode.workspace.asRelativePath(editor.document.uri, false).replace(/\\/g, '/');
       const startLine = editor.selection.start.line + 1;
       const endLine = editor.selection.end.line + 1;
       const sourceRef = startLine === endLine
@@ -459,12 +606,12 @@ function activate(context) {
       const langId = editor.document.languageId;
       const isProse = langId === 'markdown' || langId === 'plaintext';
       const formattedContent = isProse
-        ? selectedText
+        ? normalizeTablesInText(selectedText).text
         : `\`\`\`${langId}\n${selectedText}\n\`\`\``;
 
       const firstLineSuggestion = selectedText
         .split(/\r?\n/)[0]
-        .replace(/^[#/*\-\s]+/, '')
+        .replace(/^[#/*\-\s│╭┌+]+/, '')
         .trim()
         .slice(0, 60);
 
@@ -475,30 +622,11 @@ function activate(context) {
       });
       if (!deckUri) return;
 
-      const title = await vscode.window.showInputBox({
-        title: '建立學習摘錄知識卡 — 標題',
-        prompt: `來源：${sourceRef}`,
-        value: firstLineSuggestion || `${path.basename(editor.document.fileName)} 學習筆記`,
-        validateInput: (v) => (!v || !v.trim() ? '請輸入知識卡標題' : null),
-      });
-      if (!title) return;
-
-      const noteComment = await vscode.window.showInputBox({
-        title: '補充學習心得或說明（選填）',
-        prompt: '可補充這段內容的重點解釋，會一併寫入知識卡內文上方',
-        placeHolder: '例如：注意這裡的閉包變數生命週期…',
-      });
-      if (noteComment === undefined) return;
-
-      const finalContent = noteComment.trim()
-        ? `${noteComment.trim()}\n\n${formattedContent}`
-        : formattedContent;
-
       const defaultTag = !isProse && langId ? langId : '';
       const card = await mutateDeckAtUri(deckUri, (deck) => {
         const added = addCardToDeck(deck, {
-          title,
-          content: finalContent,
+          title: firstLineSuggestion || `${path.basename(editor.document.fileName)} 學習摘錄`,
+          content: formattedContent,
           tags: defaultTag ? [defaultTag] : [],
           source: sourceRef,
         });
@@ -507,36 +635,22 @@ function activate(context) {
 
       await context.workspaceState.update(LAST_USED_DECK_KEY, deckUri.toString());
       treeProvider.scheduleRefresh();
-      await deckEditorProvider.broadcastSharedRefresh();
-
-      const action = await vscode.window.showInformationMessage(
-        `已將學習摘錄《${card.title}》存入知識卡庫！`,
-        '開啟知識卡編輯',
-      );
-      if (action === '開啟知識卡編輯') {
-        await deckEditorProvider.openDeckInEditor(deckUri, { cardId: card.id, tab: 'studio' });
-      }
+      await deckEditorProvider.openDeckInEditor(deckUri, { cardId: card.id });
     }),
 
-    // 10. 開啟並聚焦特定知識卡
+    // 15. 開啟並聚焦特定知識卡
     register('knowledgeCards.openCard', async (arg) => {
       if (arg instanceof CardTreeItem) {
-        await deckEditorProvider.openDeckInEditor(arg.deckUri, {
-          cardId: arg.card.id,
-          tab: 'studio',
-        });
+        await deckEditorProvider.openDeckInEditor(arg.deckUri, { cardId: arg.card.id });
         return;
       }
       if (arg && typeof arg === 'object' && arg.deckUri && arg.cardId) {
         const uri = arg.deckUri instanceof vscode.Uri ? arg.deckUri : vscode.Uri.parse(String(arg.deckUri));
-        await deckEditorProvider.openDeckInEditor(uri, {
-          cardId: String(arg.cardId),
-          tab: 'studio',
-        });
+        await deckEditorProvider.openDeckInEditor(uri, { cardId: String(arg.cardId) });
       }
     }),
 
-    // 11. 從側邊欄移動單張知識卡至其他卡庫
+    // 16. 從側邊欄移動單張知識卡至其他卡庫
     register('knowledgeCards.moveCard', async (arg) => {
       if (!(arg instanceof CardTreeItem)) return;
       const sourceUri = arg.deckUri;
@@ -553,7 +667,7 @@ function activate(context) {
         uri: d.uri,
       }));
       items.push({
-        label: '$(new-file) ＋ 建立新知識卡庫並移入…',
+        label: '$(new-file) ＋ 在統一資料夾建立新知識卡庫並移入…',
         createNew: true,
       });
 
@@ -589,7 +703,7 @@ function activate(context) {
       );
     }),
 
-    // 12. 從側邊欄刪除單張知識卡
+    // 17. 從側邊欄刪除單張知識卡
     register('knowledgeCards.deleteCard', async (arg) => {
       if (!(arg instanceof CardTreeItem)) return;
       const confirm = await vscode.window.showWarningMessage(
@@ -607,29 +721,7 @@ function activate(context) {
       await deckEditorProvider.broadcastSharedRefresh();
     }),
 
-    // 13. 開啟全局 AI 知識卡檢索與問答中心
-    register('knowledgeCards.openAiQa', async (arg) => {
-      const maybeUri = arg instanceof vscode.Uri
-        ? arg
-        : (arg instanceof DeckTreeItem ? arg.uri : undefined);
-      await aiQaManager.open(maybeUri);
-    }),
-
-    // 14. 在特定知識卡庫內直接切換至 AI 問答分頁
-    register('knowledgeCards.askDeckAi', async (arg) => {
-      const uri = await resolveTargetDeckUri(arg, { context, promptTitle: '選擇要進行 AI 問答的知識卡庫' });
-      if (!uri) return;
-      await deckEditorProvider.openDeckInEditor(uri, { tab: 'qa' });
-    }),
-
-    // 15. 設定 AI 大模型與 API 金鑰
-    register('knowledgeCards.configureAi', async () => {
-      await configureAiInteractive(context);
-      await deckEditorProvider.broadcastSharedRefresh();
-      await aiQaManager.syncState();
-    }),
-
-    // 16. 重新整理知識卡庫清單
+    // 18. 重新整理知識卡庫清單
     register('knowledgeCards.refreshExplorer', () => {
       treeProvider.refresh();
     }),

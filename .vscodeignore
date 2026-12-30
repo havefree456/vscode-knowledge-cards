@@ -3,5 +3,7 @@ node_modules/**
 .vscode/**
 .gitignore
 test/**
+tools/**
+src/ime/**
 jsconfig.json
 package-lock.json

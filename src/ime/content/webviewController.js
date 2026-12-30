@@ -1,0 +1,539 @@
+'use strict';
+/**
+ * VS Code Webview 離線中文輸入法控制器（支援注音、拼音、倉頡）。
+ * 專為 RHEL 8.8 等無系統網頁中文輸入法之環境設計，並支援即時開關控制（預設啟用）。
+ */
+const { Engine, LABELS } = require('./engine');
+const { TapDetector } = require('./taps');
+const { Overlay } = require('./overlay');
+const { charInput } = require('./keys');
+const { editableOf, deepActive, charBefore, insertText, insertDetached } = require('./editable');
+const { UserModel } = require('../engine/dictionary');
+const { ctrlSymbol, fullWidthText } = require('../engine/punctuation');
+const { SpecialInput } = require('../engine/special');
+
+const KEYS = {
+  ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
+  Enter: 'Enter', Escape: 'Escape', Backspace: 'Backspace', Delete: 'Delete', Tab: 'Tab',
+  Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+};
+const MODIFIERS = new Set([
+  'Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock', 'OS', 'Hyper', 'Super', 'Fn',
+]);
+
+const DEFAULT_SETTINGS = {
+  shiftToggle: 'single',
+  doubleCtrl: true,
+  schemes: ['zhuyin', 'pinyin', 'cangjie'],
+  pageSize: 9,
+  maxSyllables: 20,
+  fontSize: 17,
+  associated: false,
+  chinesePunct: false,
+  shiftEnglish: true,
+  extraCtrl: true,
+  inline: true,
+  learning: true,
+};
+
+const DEFAULT_STATE = {
+  chinese: true,
+  scheme: 'zhuyin',
+  fullWidth: false,
+};
+
+class HostSyncedUser extends UserModel {
+  constructor(postMessage) {
+    super();
+    this.postMessage = postMessage;
+  }
+  pick(key, text) {
+    if (!this.enabled) return;
+    super.pick(key, text);
+    this.postMessage({ type: 'imeLearn', key, text });
+  }
+}
+
+class WebviewIme {
+  /**
+   * @param {{
+   *   postMessage: (msg: any) => void,
+   *   onStateChange?: (snapshot: { enabled: boolean, chinese: boolean, scheme: string, label: string, fullWidth: boolean }) => void
+   * }} bridge
+   */
+  constructor(bridge) {
+    this.postMessage = bridge.postMessage;
+    this.onStateChange = bridge.onStateChange || (() => {});
+    this.featureEnabled = true;
+    this.state = { ...DEFAULT_STATE };
+    this.settings = { ...DEFAULT_SETTINGS };
+    this.engine = new Engine();
+    this.user = new HostSyncedUser(this.postMessage);
+    this.special = new SpecialInput((code) => this.engine.big5(code));
+    this.overlay = new Overlay();
+    this.scheme = null;
+    this.schemeId = null;
+    this.loading = null;
+    this.pendingLoads = new Map();
+    this.nextReqId = 1;
+    this.queue = [];
+    this.target = null;
+    this.swallowed = new Map();
+    this.released = { code: '', time: 0 };
+    this.taps = new TapDetector({
+      onTap: (key) => {
+        if (!this.featureEnabled) return;
+        if (key === 'Shift' && this.settings.shiftToggle === 'single') this.toggle();
+      },
+      onDouble: (key) => {
+        if (!this.featureEnabled) return;
+        if (key === 'Shift' && this.settings.shiftToggle !== 'off') this.toggle();
+        else if (key === 'Control' && this.settings.doubleCtrl) this.cycle();
+      },
+    });
+    this.redraw = () => this.render();
+  }
+
+  get composing() {
+    return this.special.active || !!(this.scheme && this.scheme.isComposing());
+  }
+
+  snapshot() {
+    return {
+      enabled: this.featureEnabled,
+      chinese: this.state.chinese,
+      scheme: this.state.scheme,
+      label: LABELS[this.state.scheme] || '注音',
+      fullWidth: this.state.fullWidth,
+    };
+  }
+
+  emitChange() {
+    this.onStateChange(this.snapshot());
+  }
+
+  start() {
+    this.listen();
+    this.focus(deepActive());
+    this.emitChange();
+  }
+
+  /**
+   * 套用來自 Extension Host 的設定與狀態同步
+   */
+  applyHostConfig(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.settings && typeof payload.settings === 'object') {
+      this.settings = { ...DEFAULT_SETTINGS, ...payload.settings };
+      this.user.enabled = this.settings.learning;
+      if (this.scheme) Object.assign(this.scheme.options, this.options());
+    }
+    if (payload.user && typeof payload.user === 'object') {
+      this.user.data = payload.user;
+    }
+    if (payload.state && typeof payload.state === 'object') {
+      this.applyState(payload.state, false);
+    }
+    if (typeof payload.enabled === 'boolean') {
+      this.setEnabled(payload.enabled, false);
+    }
+    this.emitChange();
+  }
+
+  /**
+   * 開啟或關閉內建中文輸入法功能
+   * @param {boolean} flag
+   * @param {boolean} [persist]
+   */
+  setEnabled(flag, persist = true) {
+    const next = Boolean(flag);
+    if (this.featureEnabled === next) {
+      this.emitChange();
+      return;
+    }
+    this.featureEnabled = next;
+    if (!next) {
+      if (this.composing) this.flush();
+      this.queue = [];
+      this.taps.reset();
+      this.swallowed.clear();
+      this.target = null;
+      this.overlay.hide();
+    } else {
+      this.focus(deepActive());
+      this.prepare();
+      this.render();
+    }
+    if (persist) {
+      this.postMessage({ type: 'imeSetEnabled', enabled: next });
+    }
+    this.emitChange();
+  }
+
+  options() {
+    const { pageSize, maxSyllables, associated, chinesePunct } = this.settings;
+    return {
+      pageSize,
+      maxSyllables,
+      associated,
+      chinesePunct,
+      width: (t) => (this.state.fullWidth ? fullWidthText(t) : t),
+    };
+  }
+
+  setState(change, persist = true) {
+    const next = { ...this.state, ...change };
+    this.applyState(next, persist);
+  }
+
+  applyState(s, persist = true) {
+    const old = this.state;
+    this.state = { ...DEFAULT_STATE, ...s };
+    if (!LABELS[this.state.scheme]) this.state.scheme = 'zhuyin';
+    if (old.chinese && !this.state.chinese) {
+      this.special.cancel();
+      if (this.scheme) this.scheme.leaveChinese();
+    }
+    if (old.scheme !== this.state.scheme && this.composing) this.flush();
+    if (this.featureEnabled) {
+      this.prepare();
+      this.render();
+    }
+    if (persist) {
+      this.postMessage({ type: 'imeSaveState', state: this.state });
+    }
+    this.emitChange();
+  }
+
+  toggle() {
+    if (!this.featureEnabled) return;
+    this.setState({ chinese: !this.state.chinese });
+    this.bell(this.state.chinese ? '中' : '英');
+  }
+
+  setScheme(schemeId) {
+    if (!LABELS[schemeId]) return;
+    this.setState({ chinese: true, scheme: schemeId });
+    if (this.featureEnabled) {
+      this.bell('中·' + LABELS[schemeId]);
+    }
+  }
+
+  cycle() {
+    if (!this.featureEnabled) return;
+    const list = this.settings.schemes.length ? this.settings.schemes : DEFAULT_SETTINGS.schemes;
+    const i = list.indexOf(this.state.scheme);
+    const nextScheme = this.state.chinese || i < 0 ? list[(i + 1) % list.length] : this.state.scheme;
+    this.setState({ chinese: true, scheme: nextScheme });
+    this.bell('中·' + LABELS[this.state.scheme]);
+  }
+
+  toggleWidth() {
+    if (!this.featureEnabled) return;
+    this.setState({ fullWidth: !this.state.fullWidth });
+    this.bell(this.state.fullWidth ? '全形' : '半形');
+  }
+
+  bell(text) {
+    this.overlay.flash(text, this.redraw);
+    this.render();
+  }
+
+  /**
+   * 向 Extension Host 請求載入所需詞庫檔案
+   */
+  prepare() {
+    if (!this.featureEnabled) return;
+    const id = this.state.scheme;
+    if (!this.state.chinese || !this.target || this.schemeId === id || this.loading === id) return;
+
+    // 檢查詞庫是否已在前端記憶體中
+    const needed = id === 'cangjie'
+      ? ['cangjie.txt', 'big5.txt']
+      : (id === 'pinyin' ? ['bopomofo.txt', 'pinyin.json', 'big5.txt'] : ['bopomofo.txt', 'big5.txt']);
+    const have = this.engine.files;
+    if (needed.every((f) => have.includes(f))) {
+      this.scheme = this.engine.create(id, this.user, this.options());
+      this.schemeId = id;
+      this.render();
+      return;
+    }
+
+    this.loading = id;
+    const reqId = this.nextReqId++;
+    this.pendingLoads.set(reqId, id);
+    this.postMessage({
+      type: 'imeLoadDict',
+      reqId,
+      scheme: id,
+      have,
+    });
+  }
+
+  /**
+   * 接收 Extension Host 傳回的詞庫內容
+   */
+  receiveDictResponse(msg) {
+    const id = this.pendingLoads.get(msg.reqId);
+    this.pendingLoads.delete(msg.reqId);
+    if (!id) return;
+
+    if (msg.error) {
+      if (this.loading === id) this.loading = null;
+      this.queue = [];
+      this.bell('詞庫載入失敗');
+      return;
+    }
+
+    if (msg.files) {
+      this.engine.add(msg.files);
+    }
+    if (msg.user && typeof msg.user === 'object') {
+      this.user.data = msg.user;
+    }
+    if (this.loading !== id) return;
+    this.loading = null;
+    this.scheme = this.engine.create(id, this.user, this.options());
+    this.schemeId = id;
+    const queue = this.queue;
+    this.queue = [];
+    for (const input of queue) this.feed(input);
+    this.render();
+  }
+
+  feed(input) {
+    let r;
+    if (this.special.active) {
+      r = this.special.handle(input);
+      if (r.commit && this.scheme.isComposing()) r = this.scheme.insertLiteral(r.commit);
+    } else if (input.kind === 'symbol') r = this.scheme.insertLiteral(input.ch);
+    else if (input.kind === 'literal') r = this.literal(input.ch);
+    else if (input.kind === 'char' && input.ch === '`') {
+      if (this.schemeId !== 'pinyin') this.scheme.leaveChinese();
+      this.special.start();
+      r = {};
+    } else r = this.scheme.handle(input);
+    if (r.commit) this.commit(r.commit);
+    if (r.bell) this.bell(r.bell);
+    return !!r.passthrough;
+  }
+
+  literal(ch) {
+    return this.scheme.isComposing() ? this.scheme.insertLiteral(ch) : { commit: this.options().width(ch) };
+  }
+
+  commit(text) {
+    if (!this.target || !text) return;
+    if (editableOf(deepActive()) === this.target) insertText(this.target, text);
+    else insertDetached(this.target, text);
+  }
+
+  flush() {
+    this.special.cancel();
+    if (this.scheme && this.scheme.isComposing()) this.commit(this.scheme.flush());
+    this.render();
+  }
+
+  focus(el) {
+    const next = this.featureEnabled ? editableOf(el) : null;
+    if (next === this.target) return;
+    if (this.target && this.composing && !this.moving) {
+      this.moving = true;
+      this.flush();
+      this.moving = false;
+    }
+    this.queue = [];
+    this.target = next;
+    this.prepare();
+    this.render();
+  }
+
+  listen() {
+    const on = (type, fn) => window.addEventListener(type, (e) => e.isTrusted && fn(e), true);
+    on('keydown', (e) => this.onKeyDown(e));
+    on('keypress', (e) => this.swallowed.has(e.code) && this.eat(e));
+    on('keyup', (e) => {
+      if (!this.featureEnabled) return;
+      this.taps.keyup(e);
+      if (!this.swallowed.delete(e.code)) return;
+      this.released = { code: e.code, time: e.timeStamp };
+      this.eat(e);
+    });
+    window.addEventListener('focusin', () => this.moving || this.focus(deepActive()), true);
+    window.addEventListener('focusout', () => {
+      if (this.moving) return;
+      setTimeout(() => this.moving || !document.hasFocus() || this.focus(deepActive()), 0);
+    }, true);
+    on('blur', (e) => {
+      if (e.target !== window) return;
+      this.taps.reset();
+      this.swallowed.clear();
+      this.focus(deepActive());
+    });
+    for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu']) {
+      on(t, (e) => this.onMouse(e));
+    }
+    const move = (force) => this.featureEnabled && this.target && this.overlay.place(this.target, force);
+    window.addEventListener('resize', () => move(true), true);
+    window.addEventListener('scroll', () => move(false), true);
+    setInterval(() => {
+      if (!this.featureEnabled || !this.target) return;
+      if (!this.target.isConnected) this.focus(deepActive());
+      else move(false);
+    }, 700);
+  }
+
+  eat(e) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+
+  onMouse(e) {
+    if (!this.featureEnabled) return;
+    const hit = this.overlay.hit(e);
+    if (!hit) {
+      this.taps.mouse();
+      if (e.type === 'pointerdown' || e.type === 'mousedown') {
+        if (this.composing) this.flush();
+      }
+      return;
+    }
+    e.stopImmediatePropagation();
+    if (!e.type.startsWith('pointer')) e.preventDefault();
+    if (e.type !== 'mousedown' || e.button !== 0) return;
+    const win = this.scheme && (this.scheme.cand || this.scheme.assoc);
+    switch (hit.action) {
+      case 'toggle': this.toggle(); break;
+      case 'cycle': this.cycle(); break;
+      case 'width': this.toggleWidth(); break;
+      case 'prev': if (win) win.prevPage(); break;
+      case 'next': if (win) win.nextPage(); break;
+      case 'expand': if (win) win.expanded = !win.expanded; break;
+      case 'pick': {
+        const r = win ? this.scheme.selectAt(Number(hit.value)) : {};
+        if (r.commit) this.commit(r.commit);
+        break;
+      }
+      default:
+    }
+    this.render();
+  }
+
+  onKeyDown(e) {
+    if (!this.featureEnabled) return;
+    const el = editableOf(e.composedPath()[0]) || editableOf(deepActive());
+    if (el && el !== this.target) this.focus(el);
+    if (!this.target || !el) return;
+    this.taps.keydown(e);
+    if (MODIFIERS.has(e.key)) return;
+    if (e.isComposing || e.keyCode === 229) return;
+    if (this.process(e)) {
+      this.swallowed.set(e.code, e.timeStamp);
+      this.eat(e);
+      this.render();
+    } else if ((e.key === 'Enter' || e.key === 'Escape') && this.isRepeat(e)) {
+      this.swallowed.set(e.code, e.timeStamp);
+      this.eat(e);
+    } else {
+      this.swallowed.delete(e.code);
+    }
+  }
+
+  isRepeat(e) {
+    if (this.swallowed.has(e.code)) return e.repeat || e.timeStamp - this.swallowed.get(e.code) <= 1000;
+    return this.released.code === e.code && e.timeStamp - this.released.time <= 15;
+  }
+
+  process(e) {
+    const { chinese, fullWidth } = this.state;
+    const isChar = [...e.key].length === 1;
+
+    if (e.key === ' ' && e.shiftKey && !e.altKey && !e.metaKey) {
+      if (e.ctrlKey) return this.cycle(), true;
+      if (chinese) return this.toggleWidth(), true;
+    }
+
+    const ready = this.scheme && this.schemeId === this.state.scheme;
+    if (chinese && !ready) return this.enqueue(e, isChar);
+
+    const composing = this.composing;
+    if (e.key === 'Enter' && composing && (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey)) {
+      this.feed({ kind: 'key', name: 'Enter' });
+      return true;
+    }
+    if (e.altKey || e.metaKey || e.ctrlKey || e.getModifierState('AltGraph')) {
+      const sym = chinese && e.ctrlKey && !e.altKey && !e.metaKey ? ctrlSymbol(e.key, this.settings.extraCtrl) : null;
+      if (sym) {
+        this.special.cancel();
+        this.feed({ kind: 'symbol', ch: sym });
+        return true;
+      }
+      if (composing) this.flush();
+      return false;
+    }
+
+    if (isChar) {
+      if (chinese) {
+        const input = charInput(e, this.settings.shiftEnglish);
+        if (this.settings.chinesePunct) input.lastChar = charBefore(this.target);
+        this.feed(input);
+        return true;
+      }
+      if (composing) return this.feed({ kind: 'literal', ch: e.key }), true;
+      if (fullWidth) return this.commit(fullWidthText(e.key)), true;
+      return false;
+    }
+
+    if (!composing) return false;
+    const name = KEYS[e.key];
+    if (!name || (!chinese && /^(Up|Down|PageUp|PageDown)$/.test(name))) {
+      if (/^(F\d+|Insert)$/.test(e.key) || name) this.flush();
+      return false;
+    }
+    return !this.feed({ kind: 'key', name });
+  }
+
+  enqueue(e, isChar) {
+    this.prepare();
+    if (e.ctrlKey || e.altKey || e.metaKey) return false;
+    if (isChar) {
+      this.queue.push(charInput(e, this.settings.shiftEnglish));
+      this.bell('載入詞庫…');
+      return true;
+    }
+    if (!this.queue.length || !KEYS[e.key]) return false;
+    this.queue.push({ kind: 'key', name: KEYS[e.key] });
+    return true;
+  }
+
+  render() {
+    if (!this.featureEnabled || !this.target) {
+      this.overlay.hide();
+      return;
+    }
+    let v = { preedit: '', caret: null, anchor: 0, candidates: null };
+    if (this.scheme) v = this.scheme.view();
+    if (this.special.active) {
+      const at = v.caret === null ? v.preedit.length : v.caret;
+      const pre = this.special.view().preedit;
+      v = { preedit: v.preedit.slice(0, at) + pre + v.preedit.slice(at), caret: at + pre.length, anchor: at, candidates: null };
+    }
+    const s = this.state;
+    // 主頁面已有上方狀態列控制項；當焦點在 <dialog open> 模態視窗內時才額外顯示浮動狀態標籤
+    const inModalDialog = Boolean(this.target && this.target.closest && this.target.closest('dialog[open]'));
+    this.overlay.render(this.target, v, {
+      chinese: s.chinese,
+      label: LABELS[s.scheme],
+      fullWidth: s.fullWidth,
+      showBadge: inModalDialog,
+      fontSize: this.settings.fontSize,
+      inline: this.settings.inline,
+    });
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.createKnowledgeCardsIme = (bridge) => new WebviewIme(bridge);
+}
+
+module.exports = { WebviewIme, LABELS };
