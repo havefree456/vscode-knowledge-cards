@@ -1,0 +1,56 @@
+{
+  "format": "vscode-knowledge-cards",
+  "version": 1,
+  "library": {
+    "id": "lib_a6614692-c8ec-4fd8-98a9-12e801293d61",
+    "name": "程式開發學習筆記（範例）",
+    "description": "收錄 JavaScript 非同步機制、Git 版本控管與資料結構重點的範例知識卡庫",
+    "createdAt": "2026-12-30T02:50:00.000Z",
+    "updatedAt": "2026-12-30T02:50:00.000Z"
+  },
+  "cards": [
+    {
+      "id": "card_073d62ec-7a0f-4aee-869c-dfa6bc0ec363",
+      "title": "Git 撤銷修改：git restore 與 git revert 差異",
+      "content": "在日常版本控管中，根據「是否已經 commit」選擇不同指令：\n\n- **`git restore <file>`**：丟棄工作目錄尚未暫存（unstaged）的變更，回復到最近一次暫存或 commit 的狀態。\n- **`git restore --staged <file>`**：將檔案從暫存區移出（unstage），但保留工作目錄的修改內容。\n- **`git revert <commit>`**：建立一個**新的反向 commit** 來抵銷指定 commit 的變更，不會改寫既有歷史紀錄，適合已推送到團隊分支的修改。",
+      "tags": [
+        "Git",
+        "版本控管",
+        "CLI"
+      ],
+      "source": "docs/git-workflow.md",
+      "pinned": true,
+      "createdAt": "2026-12-30T02:50:00.000Z",
+      "updatedAt": "2026-12-30T02:50:00.000Z"
+    },
+    {
+      "id": "card_f45ac968-8133-4f7e-b65b-aa49cb91dc74",
+      "title": "JavaScript Event Loop：Microtask 與 Macrotask 執行順序",
+      "content": "瀏覽器與 Node.js 的事件迴圈在每一個 Macrotask（如 `setTimeout`、I/O callback）結束後，會**先清空整個 Microtask Queue** 才會進到下一個 Macrotask：\n\n1. **同步程式碼（Call Stack）** 最優先執行。\n2. **Microtasks**：`Promise.then / catch / finally`、`queueMicrotask`、`MutationObserver`。\n3. **Macrotasks（Tasks）**：`setTimeout`、`setInterval`、`MessageChannel`。\n\n```js\nconsole.log(\"1: sync\");\nsetTimeout(() => console.log(\"4: macrotask\"), 0);\nPromise.resolve().then(() => console.log(\"3: microtask\"));\nconsole.log(\"2: sync end\");\n```",
+      "tags": [
+        "JavaScript",
+        "非同步",
+        "EventLoop"
+      ],
+      "source": "study/async-js.js:1-18",
+      "pinned": true,
+      "createdAt": "2026-12-30T02:50:00.000Z",
+      "updatedAt": "2026-12-30T02:50:00.000Z"
+    },
+    {
+      "id": "card_144d03d4-7958-4ed1-bbdf-3a901b36117f",
+      "title": "BM25 全文檢索計分核心概念",
+      "content": "BM25（Best Matching 25）是資訊檢索與 RAG 系統常用的詞頻相關度演算法，相較傳統 TF-IDF 有兩個關鍵改進：\n\n- **詞頻飽和（Term Frequency Saturation，$k_1$ 參數）**：關鍵字在同一篇筆記重複出現多次時，分數增長會逐漸趨緩，不會無上限膨脹。\n- **文件長度正規化（Document Length Normalization，$b$ 參數）**：避免篇幅特別長的文章僅因字數多而獲得不公平的高分。",
+      "tags": [
+        "演算法",
+        "資訊檢索",
+        "RAG",
+        "AI"
+      ],
+      "source": "notes/information-retrieval.md",
+      "pinned": false,
+      "createdAt": "2026-12-30T02:50:00.000Z",
+      "updatedAt": "2026-12-30T02:50:00.000Z"
+    }
+  ]
+}
