@@ -145,7 +145,7 @@ function buildKnowledgeCardsHtml(params) {
                       <line x1="12" y1="8" x2="12" y2="16"></line>
                       <line x1="8" y1="12" x2="16" y2="12"></line>
                     </svg>
-                    <span id="lbl-switch-create">＋ Create New Card</span>
+                    <span id="lbl-switch-create">Create New Card</span>
                   </button>
                   <span id="dirty-badge" class="dirty-indicator" hidden>● Unsaved changes</span>
                 </div>

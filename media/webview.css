@@ -464,24 +464,26 @@ body.is-resizing-panes {
 }
 
 /* ==========================================================================
-   Main Split Studio: Default 3 : 1 Ratio (75fr | 10px Splitter | 25fr)
+   Main Split Studio: Default 3 : 1 Ratio (75fr | 12px Splitter | 25fr)
    ========================================================================== */
 .main-content {
-  flex: 1;
+  flex: 1 1 0;
   min-block-size: 0;
+  min-inline-size: 0;
   display: flex;
   overflow: hidden;
 }
 
 .studio-view {
-  --left-pct: 75;
+  --left-fr: 75fr;
+  --right-fr: 25fr;
+  flex: 1 1 0;
   display: grid;
-  grid-template-columns:
-    minmax(310px, calc(var(--left-pct, 75) * 1fr))
-    10px
-    minmax(230px, calc((100 - var(--left-pct, 75)) * 1fr));
+  grid-template-columns: minmax(260px, var(--left-fr)) 12px minmax(200px, var(--right-fr));
+  grid-template-rows: minmax(0, 1fr);
   inline-size: 100%;
   block-size: 100%;
+  min-inline-size: 0;
   min-block-size: 0;
 }
 
@@ -510,9 +512,9 @@ body.is-resizing-panes {
 .splitter-grip {
   position: relative;
   inline-size: 4px;
-  block-size: 38px;
+  block-size: 42px;
   border-radius: 999px;
-  background: color-mix(in oklab, var(--kc-fg) 22%, transparent);
+  background: color-mix(in oklab, var(--kc-fg) 26%, transparent);
   transition: background-color 0.15s ease, block-size 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -526,12 +528,12 @@ body.is-resizing-panes {
 .pane-splitter:hover .splitter-grip,
 .pane-splitter:focus-visible .splitter-grip,
 .pane-splitter.is-dragging .splitter-grip {
-  block-size: 52px;
+  block-size: 56px;
   background: var(--kc-focus);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--kc-focus) 22%, transparent);
 }
 
-@media (max-width: 760px) {
+@media (max-width: 500px) {
   .studio-view {
     grid-template-columns: 1fr;
     grid-template-rows: 1.4fr 1fr;

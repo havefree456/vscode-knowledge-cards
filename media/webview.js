@@ -401,8 +401,10 @@
    */
   function applySplitRatio(pct, persist = true) {
     const clamped = Math.max(MIN_LEFT_PCT, Math.min(MAX_LEFT_PCT, Number(pct.toFixed(2))));
+    const rightPct = Number((100 - clamped).toFixed(2));
     state.leftPct = clamped;
-    el.studioView.style.setProperty('--left-pct', String(clamped));
+    el.studioView.style.setProperty('--left-fr', `${clamped}fr`);
+    el.studioView.style.setProperty('--right-fr', `${rightPct}fr`);
     el.paneSplitter.setAttribute('aria-valuenow', String(Math.round(clamped)));
     if (persist) {
       vscode.setState({ ...(vscode.getState() || {}), leftPct: clamped });
@@ -411,37 +413,31 @@
 
   applySplitRatio(state.leftPct, false);
 
-  el.paneSplitter.addEventListener('pointerdown', (e) => {
+  el.paneSplitter.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    el.paneSplitter.setPointerCapture(e.pointerId);
     el.paneSplitter.classList.add('is-dragging');
     document.body.classList.add('is-resizing-panes');
 
-    const onMove = (/** @type {PointerEvent} */ ev) => {
+    const onMove = (/** @type {MouseEvent} */ ev) => {
       const rect = el.studioView.getBoundingClientRect();
       if (rect.width <= 0) return;
       const pct = ((ev.clientX - rect.left) / rect.width) * 100;
       applySplitRatio(pct, false);
     };
 
-    const onEnd = (/** @type {PointerEvent} */ ev) => {
-      el.paneSplitter.removeEventListener('pointermove', onMove);
-      el.paneSplitter.removeEventListener('pointerup', onEnd);
-      el.paneSplitter.removeEventListener('pointercancel', onEnd);
-      try {
-        el.paneSplitter.releasePointerCapture(ev.pointerId);
-      } catch {
-        // Ignore already released
-      }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove, true);
+      window.removeEventListener('mouseup', onUp, true);
+      window.removeEventListener('blur', onUp);
       el.paneSplitter.classList.remove('is-dragging');
       document.body.classList.remove('is-resizing-panes');
       applySplitRatio(state.leftPct, true);
     };
 
-    el.paneSplitter.addEventListener('pointermove', onMove);
-    el.paneSplitter.addEventListener('pointerup', onEnd);
-    el.paneSplitter.addEventListener('pointercancel', onEnd);
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('mouseup', onUp, true);
+    window.addEventListener('blur', onUp);
   });
 
   el.paneSplitter.addEventListener('dblclick', () => {
