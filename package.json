@@ -5,6 +5,14 @@
   "version": "0.1.0",
   "publisher": "local",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/havefree456/vscode-knowledge-cards.git"
+  },
+  "bugs": {
+    "url": "https://github.com/havefree456/vscode-knowledge-cards/issues"
+  },
+  "homepage": "https://github.com/havefree456/vscode-knowledge-cards#readme",
   "engines": {
     "vscode": "^1.90.0"
   },
