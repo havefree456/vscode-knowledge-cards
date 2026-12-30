@@ -1,8 +1,8 @@
 {
   "name": "knowledge-cards",
-  "displayName": "知識卡庫（Knowledge Cards）",
-  "description": "使用專屬 .kcards（JSON 純文字）格式與統一資料夾管理學習筆記知識卡庫。內建離線中文輸入法（注音／拼音／倉頡，支援 RHEL 8）與 CLI／網頁表格自動修復渲染。",
-  "version": "0.2.0",
+  "displayName": "%ext.displayName%",
+  "description": "%ext.description%",
+  "version": "0.3.0",
   "publisher": "local",
   "license": "MIT",
   "repository": {
@@ -64,7 +64,7 @@
     "customEditors": [
       {
         "viewType": "knowledgeCards.deckEditor",
-        "displayName": "知識卡庫視覺編輯器",
+        "displayName": "%editor.displayName%",
         "priority": "default",
         "selector": [
           {
@@ -77,7 +77,7 @@
       "activitybar": [
         {
           "id": "knowledgeCardsContainer",
-          "title": "知識卡庫",
+          "title": "%container.title%",
           "icon": "media/activity-icon.svg"
         }
       ]
@@ -86,130 +86,136 @@
       "knowledgeCardsContainer": [
         {
           "id": "knowledgeCards.explorer",
-          "name": "知識卡庫清單"
+          "name": "%view.explorer.name%"
         }
       ]
     },
     "viewsWelcome": [
       {
         "view": "knowledgeCards.explorer",
-        "contents": "目前統一存放資料夾中尚無 `.kcards` 知識卡庫。\n預設會統一存放於根目錄的 `knowledge-cards` 資料夾，方便隨時紀錄筆記或在外部工具（如 Claude Code CLI）直接引用。\n[新增知識卡庫](command:knowledgeCards.createDeck)\n[建立範例知識卡庫](command:knowledgeCards.createSampleDeck)\n[選擇統一存放資料夾](command:knowledgeCards.selectStorageFolder)",
+        "contents": "%view.welcome%",
         "when": "knowledgeCards.emptyWorkspace"
       }
     ],
     "commands": [
       {
         "command": "knowledgeCards.createDeck",
-        "title": "新增知識卡庫 (.kcards)",
-        "category": "知識卡庫",
+        "title": "%cmd.createDeck%",
+        "category": "%cmd.category%",
         "icon": "$(new-file)"
       },
       {
         "command": "knowledgeCards.createSampleDeck",
-        "title": "建立範例知識卡庫",
-        "category": "知識卡庫",
+        "title": "%cmd.createSampleDeck%",
+        "category": "%cmd.category%",
         "icon": "$(library)"
       },
       {
         "command": "knowledgeCards.selectStorageFolder",
-        "title": "設定知識卡庫統一存放資料夾",
-        "category": "知識卡庫",
+        "title": "%cmd.selectStorageFolder%",
+        "category": "%cmd.category%",
         "icon": "$(folder-opened)"
       },
       {
+        "command": "knowledgeCards.switchLanguage",
+        "title": "%cmd.switchLanguage%",
+        "category": "%cmd.category%",
+        "icon": "$(globe)"
+      },
+      {
         "command": "knowledgeCards.searchAllCards",
-        "title": "跨卡庫搜尋所有知識卡",
-        "category": "知識卡庫",
+        "title": "%cmd.searchAllCards%",
+        "category": "%cmd.category%",
         "icon": "$(search)"
       },
       {
         "command": "knowledgeCards.toggleChineseIme",
-        "title": "切換知識卡庫內建中文輸入法（開／關）",
-        "category": "知識卡庫",
-        "icon": "$(globe)"
+        "title": "%cmd.toggleChineseIme%",
+        "category": "%cmd.category%",
+        "icon": "$(keyboard)"
       },
       {
         "command": "knowledgeCards.openDeck",
-        "title": "開啟知識卡庫",
-        "category": "知識卡庫",
+        "title": "%cmd.openDeck%",
+        "category": "%cmd.category%",
         "icon": "$(book)"
       },
       {
         "command": "knowledgeCards.copyDeckPath",
-        "title": "複製知識卡庫引用路徑",
-        "category": "知識卡庫",
+        "title": "%cmd.copyDeckPath%",
+        "category": "%cmd.category%",
         "icon": "$(copy)"
       },
       {
         "command": "knowledgeCards.exportMarkdown",
-        "title": "匯出知識卡庫為 Markdown (.md)",
-        "category": "知識卡庫",
+        "title": "%cmd.exportMarkdown%",
+        "category": "%cmd.category%",
         "icon": "$(markdown)"
       },
       {
         "command": "knowledgeCards.editDeckMeta",
-        "title": "編輯知識卡庫名稱與說明",
-        "category": "知識卡庫",
+        "title": "%cmd.editDeckMeta%",
+        "category": "%cmd.category%",
         "icon": "$(edit)"
       },
       {
         "command": "knowledgeCards.moveDeck",
-        "title": "移動知識卡庫位置",
-        "category": "知識卡庫",
+        "title": "%cmd.moveDeck%",
+        "category": "%cmd.category%",
         "icon": "$(file-symlink-directory)"
       },
       {
         "command": "knowledgeCards.deleteDeck",
-        "title": "刪除知識卡庫",
-        "category": "知識卡庫",
+        "title": "%cmd.deleteDeck%",
+        "category": "%cmd.category%",
         "icon": "$(trash)"
       },
       {
         "command": "knowledgeCards.openRawJson",
-        "title": "切換為 JSON 純文字檢視",
-        "category": "知識卡庫",
+        "title": "%cmd.openRawJson%",
+        "category": "%cmd.category%",
         "icon": "$(json)"
       },
       {
         "command": "knowledgeCards.openVisualEditor",
-        "title": "切換為知識卡庫視覺編輯器",
-        "category": "知識卡庫",
+        "title": "%cmd.openVisualEditor%",
+        "category": "%cmd.category%",
         "icon": "$(preview)"
       },
       {
         "command": "knowledgeCards.addCard",
-        "title": "新增知識卡",
-        "category": "知識卡庫",
+        "title": "%cmd.addCard%",
+        "category": "%cmd.category%",
         "icon": "$(add)"
       },
       {
         "command": "knowledgeCards.captureSelection",
-        "title": "將選取內容加入知識卡（學習摘錄）",
-        "category": "知識卡庫",
+        "title": "%cmd.captureSelection%",
+        "category": "%cmd.category%",
         "icon": "$(bookmark)"
       },
       {
         "command": "knowledgeCards.openCard",
-        "title": "開啟並編輯知識卡",
-        "category": "知識卡庫",
+        "title": "%cmd.openCard%",
+        "category": "%cmd.category%",
         "icon": "$(note)"
       },
       {
         "command": "knowledgeCards.moveCard",
-        "title": "移動知識卡至其他知識卡庫",
-        "category": "知識卡庫",
+        "title": "%cmd.moveCard%",
+        "category": "%cmd.category%",
         "icon": "$(arrow-swap)"
       },
       {
         "command": "knowledgeCards.deleteCard",
-        "title": "刪除知識卡",
-        "category": "知識卡庫",
+        "title": "%cmd.deleteCard%",
+        "category": "%cmd.category%",
         "icon": "$(trash)"
       },
       {
         "command": "knowledgeCards.refreshExplorer",
-        "title": "重新整理知識卡庫清單",
-        "category": "知識卡庫",
+        "title": "%cmd.refreshExplorer%",
+        "category": "%cmd.category%",
         "icon": "$(refresh)"
       }
     ],
@@ -290,19 +296,24 @@
           "group": "navigation@3"
         },
         {
-          "command": "knowledgeCards.refreshExplorer",
+          "command": "knowledgeCards.switchLanguage",
           "when": "view == knowledgeCards.explorer",
           "group": "navigation@4"
         },
         {
+          "command": "knowledgeCards.refreshExplorer",
+          "when": "view == knowledgeCards.explorer",
+          "group": "1_refresh@1"
+        },
+        {
           "command": "knowledgeCards.toggleChineseIme",
           "when": "view == knowledgeCards.explorer",
-          "group": "1_ime@1"
+          "group": "2_ime@1"
         },
         {
           "command": "knowledgeCards.createSampleDeck",
           "when": "view == knowledgeCards.explorer",
-          "group": "2_sample@1"
+          "group": "3_sample@1"
         }
       ],
       "view/item/context": [
@@ -399,22 +410,35 @@
       ]
     },
     "configuration": {
-      "title": "知識卡庫 (Knowledge Cards)",
+      "title": "%cfg.title%",
       "properties": {
+        "knowledgeCards.language": {
+          "type": "string",
+          "enum": [
+            "en",
+            "zh-TW"
+          ],
+          "enumDescriptions": [
+            "%cfg.language.en%",
+            "%cfg.language.zhTW%"
+          ],
+          "default": "en",
+          "description": "%cfg.language%"
+        },
         "knowledgeCards.storageFolder": {
           "type": "string",
           "default": "knowledge-cards",
-          "description": "統一存放所有 .kcards 知識卡庫的資料夾路徑。可填相對於工作區根目錄的資料夾名稱（預設為 knowledge-cards），或填寫絕對路徑以跨專案共用同一個卡庫資料夾。"
+          "description": "%cfg.storageFolder%"
         },
         "knowledgeCards.autoSave": {
           "type": "boolean",
           "default": true,
-          "description": "在視覺編輯器或側邊欄新增、編輯、移動、刪除知識卡後，自動將 .kcards 檔案寫入磁碟儲存。"
+          "description": "%cfg.autoSave%"
         },
         "knowledgeCards.chineseIme.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "在知識卡庫頁面啟用內建離線中文輸入法（支援注音、拼音、倉頡，無需系統輸入法即可在 RHEL 8 等環境直接輸入繁體中文）。"
+          "description": "%cfg.ime.enabled%"
         },
         "knowledgeCards.chineseIme.defaultScheme": {
           "type": "string",
@@ -424,12 +448,12 @@
             "cangjie"
           ],
           "enumDescriptions": [
-            "注音（大千鍵盤排列，整句智慧選字）",
-            "拼音（漢語拼音免聲調，輸出繁體中文）",
-            "倉頡（支援 * 萬用字元查詢）"
+            "%cfg.ime.scheme.zhuyin%",
+            "%cfg.ime.scheme.pinyin%",
+            "%cfg.ime.scheme.cangjie%"
           ],
           "default": "zhuyin",
-          "description": "內建中文輸入法預設使用的輸入方案。"
+          "description": "%cfg.ime.defaultScheme%"
         },
         "knowledgeCards.chineseIme.shiftToggle": {
           "type": "string",
@@ -439,27 +463,27 @@
             "off"
           ],
           "enumDescriptions": [
-            "單按一下 Shift 切換中／英文",
-            "按兩下 Shift 切換中／英文",
-            "不使用 Shift 切換（僅由工具列按鈕切換）"
+            "%cfg.ime.shift.single%",
+            "%cfg.ime.shift.double%",
+            "%cfg.ime.shift.off%"
           ],
           "default": "single",
-          "description": "內建中文輸入法使用 Shift 鍵切換中／英文的方式。"
+          "description": "%cfg.ime.shiftToggle%"
         },
         "knowledgeCards.chineseIme.fullWidthPunctuation": {
           "type": "boolean",
           "default": false,
-          "description": "中文模式下自動將標點符號轉為全形中文標點（，。？！「」等）。即使關閉，仍可用 Ctrl+符號鍵輸出全形標點。"
+          "description": "%cfg.ime.fullWidthPunctuation%"
         },
         "knowledgeCards.chineseIme.shiftLetterEnglish": {
           "type": "boolean",
           "default": true,
-          "description": "中文模式下按住 Shift 打英文字母時直接輸入英文。"
+          "description": "%cfg.ime.shiftLetterEnglish%"
         },
         "knowledgeCards.autoNormalizePastedTables": {
           "type": "boolean",
           "default": true,
-          "description": "貼上來自 Claude Code CLI（Unicode 框線折行表格）或 ChipAgents（HTML／TSV／對齊報表）的表格時，自動轉換並對齊為標準 Markdown 表格。"
+          "description": "%cfg.autoNormalizePastedTables%"
         }
       }
     }

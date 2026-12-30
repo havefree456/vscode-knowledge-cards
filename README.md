@@ -1,32 +1,27 @@
-# 知識卡庫（Knowledge Cards）
+# Knowledge Cards (`.kcards` Study Library)
 
-專為學習（Study）與工程筆記設計的 VS Code 擴充套件。使用專屬 **`.kcards`**（純文字 UTF-8 JSON 格式）檔案集中管理知識卡庫，完全離線運作，方便在 Claude Code CLI、ChipAgents 或各式腳本中直接引用。
+A VS Code extension for capturing, organizing, and reviewing study & engineering notes using plain-text UTF-8 JSON **`.kcards`** libraries under a unified folder. Completely offline-ready, making `.kcards` files easy to reference directly from **Claude Code CLI**, **ChipAgents**, or scripts.
 
-## 核心特色
+## Key Features
 
-1. **統一資料夾管理知識卡庫（預設 `knowledge-cards/`）**
-   - 預設將所有 `.kcards` 知識卡庫統一存放於工作區根目錄下的 **`knowledge-cards`** 資料夾（未開工作區時預設於 `~/knowledge-cards`）。
-   - 點擊頂端 **`📁 knowledge-cards`** 或側邊欄資料夾按鈕即可隨時瀏覽切換為任意資料夾（亦支援設定外部絕對路徑以跨專案共用同一卡庫目錄），切換時可選擇將既有 `.kcards` 檔案一併搬移。
-   - 內建 **`📋 複製路徑`** 按鈕，一鍵複製卡庫路徑以便在 Claude Code CLI 或其他工具直接引用。
-2. **內建離線中文輸入法（支援 RHEL 8.8，可開關控制、預設啟用）**
-   - 針對 RHEL 8.8 等無系統網頁中文輸入法的環境，直接在知識卡庫 Webview 頁面內建離線繁體中文輸入法（支援 **注音〔大千整句智慧選字〕、拼音、倉頡**，游標處行內組字與浮動選字窗）。
-   - 頁面上方提供 **「中文輸入」開關**（預設啟用）：
-     - `Shift`：切換中／英文模式（中文模式下按住 `Shift` + 字母可直接打英文）。
-     - `Ctrl+Shift+Space` 或連按兩下 `Ctrl`：切換注音／拼音／倉頡。
-     - `Shift+Space`（中文模式下）：切換全形／半形。
-3. **Claude Code CLI ／ ChipAgents 表格貼上自動修復與渲染**
-   - 從 **Claude Code CLI** 終端機複製的 Unicode 圓角／方角框線表格（含儲存格內多行折行、終端機寬度硬斷行、ANSI 控制碼），或從 **ChipAgents** 複製的 HTML `<table>`、Tab 分隔（TSV）與 EDA 底線對齊報表，貼入知識卡內文時會**自動轉換並依中日韓全形字寬對齊為標準 Markdown 表格**（按 `Ctrl+Z` 可隨時還原原始文字；亦提供 **`⊞ 修復／對齊表格`** 手動按鈕）。
-   - Markdown 預覽與右側展開閱讀模式皆會將表格渲染為清晰的捲動資料表。
-4. **直覺雙欄版面與實用學習輔助**
-   - **左側「建立／編輯知識卡」**：開啟即可直接撰寫並新增知識卡，點選右側卡片則切換為編輯該卡（自動保留建立時間、更新上次修改時間），支援來源檔案行號（如 `rtl/axi.v:42-68`）一鍵 **`↗ 跳轉`** 開啟原檔。
-   - **右側「查看／搜尋知識卡」**：支援關鍵字搜尋、標籤篩選、排序，並可切換「摘要清單」或「展開閱讀」模式。
-   - **更多功能**：跨卡庫全域搜尋所有知識卡（`Ctrl+Alt+F`）、選取程式碼快速摘錄建卡（`Ctrl+Alt+K`）、主動回想 **「🎓 翻卡複習」** 模式、匯出為 `.md` 文件。
+1. **Bilingual Interface (Default: English, 1-Click Switch to 繁體中文)**
+   - Defaults to **English (`en`)** and can be switched instantaneously between **`EN`** and **`中文`** via the top header toggle, the Activity Bar globe icon (`Switch Language`), or `knowledgeCards.language`.
+2. **Spacious 3 : 1 Draggable Split Studio & Library Overview**
+   - **Left Authoring Studio (Default 75%)**: Full-height Markdown & code authoring workspace with live preview, prominent **`＋ Create New Card`** emerald CTA button when editing existing cards, and 1-click source file/line jump (`rtl/axi.v:42-68`).
+   - **Draggable Center Divider**: Drag smoothly to resize panes anytime; double-click to reset back to **3 : 1**.
+   - **Right Browser & Library Overview (Default 25%)**: Displays library basic information (name, description, total/pinned/tag counts, location, created & updated timestamps) alongside instant search, tag filtering, and Compact / Expanded reading modes.
+3. **Built-in Offline Chinese IME with `Ctrl+Z` / `Ctrl+Y` (RHEL 8.8 Ready)**
+   - Built-in Zhuyin (Daqian phrase conversion), Pinyin, and Cangjie input directly inside Webview inputs (toggle switch enabled by default; `Shift` toggles ZH/EN, `Ctrl+Shift+Space` or double-`Ctrl` cycles schemes).
+   - Full **`Ctrl+Z` (Undo)** and **`Ctrl+Y` / `Ctrl+Shift+Z` (Redo)** support across both active IME composing steps and committed field edits / table pastes on Linux (RHEL 8), Windows, and macOS.
+4. **Unified Folder Management & CLI / Web Table Auto-Repair**
+   - Stores all `.kcards` libraries under `knowledge-cards/` by default (customizable to any subfolder or cross-workspace shared path, with optional 1-click migration).
+   - Automatically converts and CJK-aligns Unicode box-drawing tables pasted from **Claude Code CLI** (including wrapped multi-line cells and hard-wrapped terminal lines) as well as HTML `<table>`, TSV, and EDA underlined tables from **ChipAgents**.
 
-## 開發與封裝
+## Development & Packaging
 
 ```bash
-npm run build-ime # 打包 Webview 離線中文輸入法 (media/ime.js)
-npm run check     # 執行 TypeScript (@ts-check) 嚴格型別檢查
-npm test          # 執行單元與完整性測試
-npm run package   # 封裝為 .vsix 擴充功能安裝檔
+npm run build-ime # Bundle offline Chinese IME + Undo/Redo engine (media/ime.js)
+npm run check     # Strict TypeScript (@ts-check) validation
+npm test          # Run unit & manifest integrity tests
+npm run package   # Build .vsix package
 ```

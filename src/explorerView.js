@@ -4,23 +4,27 @@
 const vscode = require('vscode');
 const { KCARDS_EXT } = require('./deckModel');
 const {
+  getUiLanguage,
   resolveStorageFolder,
   loadAllWorkspaceDecks,
   readDeckRecord,
 } = require('./workspaceDecks');
+const { t } = require('../media/i18n');
 
 /** @typedef {import('./deckModel').KnowledgeCard} KnowledgeCard */
 /** @typedef {import('./workspaceDecks').WorkspaceDeckRecord} WorkspaceDeckRecord */
 
 /**
  * @param {string} iso
+ * @param {'en' | 'zh-TW'} [lang]
  * @returns {string}
  */
-function formatLocalTime(iso) {
-  if (!iso) return '未知';
+function formatLocalTime(iso, lang) {
+  const activeLang = lang || getUiLanguage();
+  if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('zh-TW', {
+  return d.toLocaleString(activeLang === 'zh-TW' ? 'zh-TW' : 'en-US', {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -34,8 +38,9 @@ function formatLocalTime(iso) {
 class DeckTreeItem extends vscode.TreeItem {
   /**
    * @param {WorkspaceDeckRecord} record
+   * @param {'en' | 'zh-TW'} lang
    */
-  constructor(record) {
+  constructor(record, lang) {
     super(
       record.deck.library.name,
       record.deck.cards.length > 0
@@ -49,13 +54,13 @@ class DeckTreeItem extends vscode.TreeItem {
 
     const locLabel = record.inManagedFolder
       ? record.relativePath
-      : `[外部] ${record.relativePath}`;
+      : `${t(lang, 'externalTag')} ${record.relativePath}`;
 
     if (record.parseError) {
-      this.description = `JSON 格式錯誤 · ${locLabel}`;
+      this.description = `${t(lang, 'jsonErrorDesc')} · ${locLabel}`;
       this.iconPath = new vscode.ThemeIcon('warning', new vscode.ThemeColor('problemsWarningIcon.foreground'));
     } else {
-      this.description = `${record.deck.cards.length} 張卡 · ${locLabel}`;
+      this.description = `${t(lang, 'cardsCountUnit', record.deck.cards.length)} · ${locLabel}`;
       this.iconPath = new vscode.ThemeIcon('book');
     }
 
@@ -68,15 +73,15 @@ class DeckTreeItem extends vscode.TreeItem {
     if (record.parseError) {
       md.appendMarkdown(`⚠️ ${record.parseError}\n\n`);
     }
-    md.appendMarkdown(`- **檔案路徑**：\`${record.uri.fsPath}\`\n`);
-    md.appendMarkdown(`- **知識卡數量**：${record.deck.cards.length} 張\n`);
-    md.appendMarkdown(`- **建立時間**：${formatLocalTime(record.deck.library.createdAt)}\n`);
-    md.appendMarkdown(`- **上次修改**：${formatLocalTime(record.deck.library.updatedAt)}\n`);
+    md.appendMarkdown(`- **${t(lang, 'ttFilePath')}**: \`${record.uri.fsPath}\`\n`);
+    md.appendMarkdown(`- **${t(lang, 'ttCardCount')}**: ${t(lang, 'cardsCountUnit', record.deck.cards.length)}\n`);
+    md.appendMarkdown(`- **${t(lang, 'ttCreated')}**: ${formatLocalTime(record.deck.library.createdAt, lang)}\n`);
+    md.appendMarkdown(`- **${t(lang, 'ttUpdated')}**: ${formatLocalTime(record.deck.library.updatedAt, lang)}\n`);
     this.tooltip = md;
 
     this.command = {
       command: 'knowledgeCards.openDeck',
-      title: '開啟知識卡庫',
+      title: 'Open Knowledge Card Library',
       arguments: [record.uri],
     };
   }
@@ -87,8 +92,9 @@ class CardTreeItem extends vscode.TreeItem {
    * @param {vscode.Uri} deckUri
    * @param {string} deckName
    * @param {KnowledgeCard} card
+   * @param {'en' | 'zh-TW'} lang
    */
-  constructor(deckUri, deckName, card) {
+  constructor(deckUri, deckName, card, lang) {
     const label = card.pinned ? `★ ${card.title}` : card.title;
     super(label, vscode.TreeItemCollapsibleState.None);
     this.deckUri = deckUri;
@@ -98,21 +104,21 @@ class CardTreeItem extends vscode.TreeItem {
     this.iconPath = new vscode.ThemeIcon(card.pinned ? 'pinned' : 'note');
 
     const tagSummary = card.tags.length > 0
-      ? card.tags.slice(0, 3).map((t) => `#${t}`).join(' ')
+      ? card.tags.slice(0, 3).map((tag) => `#${tag}`).join(' ')
       : '';
-    this.description = tagSummary || formatLocalTime(card.updatedAt).slice(0, 10);
+    this.description = tagSummary || formatLocalTime(card.updatedAt, lang).slice(0, 10);
 
     const md = new vscode.MarkdownString(undefined, true);
     md.isTrusted = false;
     md.appendMarkdown(`### ${card.title}\n\n`);
-    md.appendMarkdown(`- **所屬卡庫**：${deckName}\n`);
-    md.appendMarkdown(`- **建立時間**：${formatLocalTime(card.createdAt)}\n`);
-    md.appendMarkdown(`- **上次修改**：${formatLocalTime(card.updatedAt)}\n`);
+    md.appendMarkdown(`- **${t(lang, 'ttLibrary')}**: ${deckName}\n`);
+    md.appendMarkdown(`- **${t(lang, 'ttCreated')}**: ${formatLocalTime(card.createdAt, lang)}\n`);
+    md.appendMarkdown(`- **${t(lang, 'ttUpdated')}**: ${formatLocalTime(card.updatedAt, lang)}\n`);
     if (card.tags.length > 0) {
-      md.appendMarkdown(`- **標籤**：${card.tags.map((t) => `\`#${t}\``).join(' ')}\n`);
+      md.appendMarkdown(`- **${t(lang, 'ttTags')}**: ${card.tags.map((tag) => `\`#${tag}\``).join(' ')}\n`);
     }
     if (card.source) {
-      md.appendMarkdown(`- **來源**：\`${card.source}\`\n`);
+      md.appendMarkdown(`- **${t(lang, 'ttSource')}**: \`${card.source}\`\n`);
     }
     if (card.content.trim()) {
       const preview = card.content.trim().slice(0, 240);
@@ -122,7 +128,7 @@ class CardTreeItem extends vscode.TreeItem {
 
     this.command = {
       command: 'knowledgeCards.openCard',
-      title: '開啟並編輯知識卡',
+      title: 'Open & Edit Knowledge Card',
       arguments: [{ deckUri, cardId: card.id }],
     };
   }
@@ -156,7 +162,10 @@ class KnowledgeCardsTreeProvider {
         }
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration('knowledgeCards.storageFolder')) {
+        if (
+          e.affectsConfiguration('knowledgeCards.storageFolder') ||
+          e.affectsConfiguration('knowledgeCards.language')
+        ) {
           this.scheduleRefresh(50);
         }
       }),
@@ -167,7 +176,6 @@ class KnowledgeCardsTreeProvider {
   }
 
   /**
-   * 綁定 TreeView 以即時在標題副標顯示目前統一存放資料夾路徑
    * @param {vscode.TreeView<DeckTreeItem | CardTreeItem>} view
    */
   attachTreeView(view) {
@@ -178,7 +186,8 @@ class KnowledgeCardsTreeProvider {
   _updateViewDescription() {
     if (!this._treeView) return;
     const storage = resolveStorageFolder();
-    this._treeView.description = `📁 ${storage.displayPath}`;
+    const langBadge = getUiLanguage() === 'zh-TW' ? '中文' : 'EN';
+    this._treeView.description = `📁 ${storage.displayPath} · ${langBadge}`;
   }
 
   dispose() {
@@ -218,6 +227,7 @@ class KnowledgeCardsTreeProvider {
    * @returns {Promise<Array<DeckTreeItem | CardTreeItem>>}
    */
   async getChildren(element) {
+    const lang = getUiLanguage();
     if (!element) {
       this._updateViewDescription();
       const records = await loadAllWorkspaceDecks();
@@ -226,7 +236,7 @@ class KnowledgeCardsTreeProvider {
         'knowledgeCards.emptyWorkspace',
         records.length === 0,
       );
-      return records.map((rec) => new DeckTreeItem(rec));
+      return records.map((rec) => new DeckTreeItem(rec, lang));
     }
 
     if (element instanceof DeckTreeItem) {
@@ -235,7 +245,7 @@ class KnowledgeCardsTreeProvider {
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
         return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
       });
-      return sortedCards.map((card) => new CardTreeItem(fresh.uri, fresh.deck.library.name, card));
+      return sortedCards.map((card) => new CardTreeItem(fresh.uri, fresh.deck.library.name, card, lang));
     }
 
     return [];

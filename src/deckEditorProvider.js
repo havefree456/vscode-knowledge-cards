@@ -14,6 +14,7 @@ const {
   ensureKcardsFileName,
 } = require('./deckModel');
 const {
+  getUiLanguage,
   deckNameFromUri,
   resolveStorageFolder,
   ensureStorageFolderExists,
@@ -25,11 +26,11 @@ const {
   createDeckFile,
 } = require('./workspaceDecks');
 const { buildKnowledgeCardsHtml } = require('./webviewHtml');
+const { normalizeLang, t } = require('../media/i18n');
 
 const DECK_EDITOR_VIEW_TYPE = 'knowledgeCards.deckEditor';
 
 /**
- * 解析卡片來源字串（例如 `rtl/alu.v:42-60` 或 `docs/spec.md:18`）並在 VS Code 編輯器開啟跳轉至對應行號
  * @param {string} rawSource
  * @param {vscode.Uri} deckUri
  */
@@ -69,11 +70,11 @@ async function openSourceReference(rawSource, deckUri) {
       });
       return;
     } catch {
-      // 嘗試下一個候選路徑
+      // Try next candidate
     }
   }
 
-  vscode.window.showWarningMessage(`找不到來源檔案「${filePart}」。`);
+  vscode.window.showWarningMessage(t(getUiLanguage(), 'sourceNotFoundWarn', filePart));
 }
 
 /**
@@ -102,7 +103,6 @@ class DeckEditorProvider {
   }
 
   /**
-   * 開啟指定 .kcards 並自動聚焦到某張知識卡或直接進入左側建立新卡模式
    * @param {vscode.Uri} deckUri
    * @param {{ cardId?: string, createMode?: boolean }} [options]
    */
@@ -134,9 +134,6 @@ class DeckEditorProvider {
     }
   }
 
-  /**
-   * 廣播最新設定、IME 開關或工作區卡庫清單給所有開啟中的自訂編輯器
-   */
   async broadcastSharedRefresh() {
     for (const [uriStr, panels] of this.panelsByUri.entries()) {
       const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uriStr);
@@ -147,14 +144,20 @@ class DeckEditorProvider {
     }
   }
 
-  /**
-   * 廣播中文輸入法設定變更
-   */
   broadcastImeConfig() {
     const imeBootstrap = this.imeService.getWebviewBootstrapPayload();
     for (const panels of this.panelsByUri.values()) {
       for (const panel of panels) {
         panel.webview.postMessage({ type: 'imeConfigChanged', imeBootstrap });
+      }
+    }
+  }
+
+  broadcastLanguage() {
+    const language = getUiLanguage();
+    for (const panels of this.panelsByUri.values()) {
+      for (const panel of panels) {
+        panel.webview.postMessage({ type: 'uiLanguageChanged', language });
       }
     }
   }
@@ -170,6 +173,7 @@ class DeckEditorProvider {
     const storage = resolveStorageFolder();
     const cfg = vscode.workspace.getConfiguration('knowledgeCards');
     const autoNormalizePastedTables = cfg.get('autoNormalizePastedTables', true);
+    const uiLanguage = getUiLanguage();
 
     let deck;
     /** @type {string | null} */
@@ -194,6 +198,7 @@ class DeckEditorProvider {
 
     await panel.webview.postMessage({
       type: 'syncDeck',
+      uiLanguage,
       deckUri: document.uri.toString(),
       relativePath,
       storageDisplayPath: storage.displayPath,
@@ -227,6 +232,7 @@ class DeckEditorProvider {
     webviewPanel.webview.html = buildKnowledgeCardsHtml({
       webview: webviewPanel.webview,
       extensionUri: this.context.extensionUri,
+      initialLang: getUiLanguage(),
     });
 
     /** @type {NodeJS.Timeout | undefined} */
@@ -267,6 +273,7 @@ class DeckEditorProvider {
   async handleWebviewMessage(document, panel, msg) {
     if (!msg || typeof msg !== 'object') return;
     const key = document.uri.toString();
+    const lang = getUiLanguage();
 
     try {
       switch (msg.type) {
@@ -279,7 +286,16 @@ class DeckEditorProvider {
           break;
         }
 
-        // --- 內建離線中文輸入法訊息處理 ---
+        case 'setUiLanguage': {
+          const nextLang = normalizeLang(msg.language);
+          await vscode.workspace
+            .getConfiguration('knowledgeCards')
+            .update('language', nextLang, vscode.ConfigurationTarget.Global);
+          this.onTreeChanged();
+          this.broadcastLanguage();
+          break;
+        }
+
         case 'imeLoadDict': {
           try {
             const { files, user } = await this.imeService.loadSchemeFiles(msg.scheme, msg.have);
@@ -316,7 +332,6 @@ class DeckEditorProvider {
           break;
         }
 
-        // --- 知識卡與知識卡庫操作 ---
         case 'addCard': {
           const current = parseDeckJson(document.getText(), deckNameFromUri(document.uri));
           const { deck: nextDeck, card } = addCardToDeck(current, msg.card || {});
@@ -324,7 +339,7 @@ class DeckEditorProvider {
           this.onTreeChanged();
           await this.syncDocumentToPanel(document, panel, {
             startCreateMode: true,
-            toast: `已新增知識卡《${card.title}》（可繼續於左側建立下一張）`,
+            toast: t(getUiLanguage(), 'cardAddedToast', card.title),
           });
           break;
         }
@@ -337,7 +352,7 @@ class DeckEditorProvider {
             this.onTreeChanged();
             await this.syncDocumentToPanel(document, panel, {
               focusCardId: card.id,
-              toast: '已儲存知識卡修改',
+              toast: t(getUiLanguage(), 'cardSavedToast'),
             });
           }
           break;
@@ -350,7 +365,7 @@ class DeckEditorProvider {
             await writeDeckToDocument(document, nextDeck);
             this.onTreeChanged();
             await this.syncDocumentToPanel(document, panel, {
-              toast: `已刪除知識卡《${removedCard.title}》`,
+              toast: t(getUiLanguage(), 'cardDeletedToast', removedCard.title),
             });
           }
           break;
@@ -362,7 +377,7 @@ class DeckEditorProvider {
           await writeDeckToDocument(document, nextDeck);
           this.onTreeChanged();
           await this.syncDocumentToPanel(document, panel, {
-            toast: '已更新知識卡庫資訊',
+            toast: t(getUiLanguage(), 'deckMetaSavedToast'),
           });
           break;
         }
@@ -385,7 +400,7 @@ class DeckEditorProvider {
             targetUri = vscode.Uri.parse(msg.targetDeckUri);
             const rec = await readDeckRecord(targetUri);
             if (rec.parseError) {
-              throw new Error(`目標知識卡庫 JSON 格式錯誤，無法移入：${rec.parseError}`);
+              throw new Error(rec.parseError);
             }
             targetDeck = rec.deck;
           }
@@ -400,7 +415,7 @@ class DeckEditorProvider {
           this.onTreeChanged();
           await this.broadcastSharedRefresh();
           await this.syncDocumentToPanel(document, panel, {
-            toast: `已將《${moved.movedCard.title}》移至「${moved.targetDeck.library.name}」`,
+            toast: t(getUiLanguage(), 'cardMovedToast', moved.movedCard.title, moved.targetDeck.library.name),
           });
           break;
         }
@@ -417,7 +432,7 @@ class DeckEditorProvider {
 
         case 'requestCopyDeckPath': {
           await vscode.commands.executeCommand('knowledgeCards.copyDeckPath', document.uri);
-          panel.webview.postMessage({ type: 'toast', message: '已複製知識卡庫引用路徑至剪貼簿' });
+          panel.webview.postMessage({ type: 'toast', message: t(getUiLanguage(), 'pathCopiedToast') });
           break;
         }
 
@@ -438,7 +453,7 @@ class DeckEditorProvider {
       }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      vscode.window.showErrorMessage(`知識卡庫操作失敗：${errMsg}`);
+      vscode.window.showErrorMessage(`${t(lang, 'appTitle')}: ${errMsg}`);
     }
   }
 }

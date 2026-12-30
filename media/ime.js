@@ -6,14 +6,15 @@ const defs = {
 'content/webviewController.js': function (module, exports, require) {
 'use strict';
 /**
- * VS Code Webview 離線中文輸入法控制器（支援注音、拼音、倉頡）。
+ * VS Code Webview 離線中文輸入法控制器（支援注音、拼音、倉頡，以及組字與輸入框的 Ctrl+Z 復原／Ctrl+Y 下一步）。
  * 專為 RHEL 8.8 等無系統網頁中文輸入法之環境設計，並支援即時開關控制（預設啟用）。
  */
 const { Engine, LABELS } = require('content/engine.js');
 const { TapDetector } = require('content/taps.js');
 const { Overlay } = require('content/overlay.js');
 const { charInput } = require('content/keys.js');
-const { editableOf, deepActive, charBefore, insertText, insertDetached } = require('content/editable.js');
+const { editableOf, deepActive, charBefore, insertText, insertDetached, isField } = require('content/editable.js');
+const { FieldUndoManager } = require('content/history.js');
 const { UserModel } = require('engine/dictionary.js');
 const { ctrlSymbol, fullWidthText } = require('engine/punctuation.js');
 const { SpecialInput } = require('engine/special.js');
@@ -48,13 +49,30 @@ const DEFAULT_STATE = {
   fullWidth: false,
 };
 
+/**
+ * 判斷鍵盤事件是否為 Ctrl+Z（復原）或 Ctrl+Y / Ctrl+Shift+Z（下一步）
+ * @param {KeyboardEvent} e
+ * @returns {'undo' | 'redo' | null}
+ */
+function detectHistoryShortcut(e) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
+  if (e.getModifierState && e.getModifierState('AltGraph')) return null;
+  const code = e.code || '';
+  const key = (e.key || '').toLowerCase();
+  if ((code === 'KeyZ' || key === 'z') && !e.shiftKey) return 'undo';
+  if ((code === 'KeyY' || key === 'y') && !e.shiftKey) return 'redo';
+  if ((code === 'KeyZ' || key === 'z') && e.shiftKey) return 'redo';
+  return null;
+}
+
 class HostSyncedUser extends UserModel {
   constructor(postMessage) {
     super();
     this.postMessage = postMessage;
+    this.silentReplay = false;
   }
   pick(key, text) {
-    if (!this.enabled) return;
+    if (!this.enabled || this.silentReplay) return;
     super.pick(key, text);
     this.postMessage({ type: 'imeLearn', key, text });
   }
@@ -64,12 +82,14 @@ class WebviewIme {
   /**
    * @param {{
    *   postMessage: (msg: any) => void,
-   *   onStateChange?: (snapshot: { enabled: boolean, chinese: boolean, scheme: string, label: string, fullWidth: boolean }) => void
+   *   onStateChange?: (snapshot: { enabled: boolean, chinese: boolean, scheme: string, label: string, fullWidth: boolean }) => void,
+   *   onHistoryStateChange?: (status: { canUndo: boolean, canRedo: boolean }) => void
    * }} bridge
    */
   constructor(bridge) {
     this.postMessage = bridge.postMessage;
     this.onStateChange = bridge.onStateChange || (() => {});
+    this.onHistoryStateChange = bridge.onHistoryStateChange || (() => {});
     this.featureEnabled = true;
     this.state = { ...DEFAULT_STATE };
     this.settings = { ...DEFAULT_SETTINGS };
@@ -77,6 +97,7 @@ class WebviewIme {
     this.user = new HostSyncedUser(this.postMessage);
     this.special = new SpecialInput((code) => this.engine.big5(code));
     this.overlay = new Overlay();
+    this.history = new FieldUndoManager();
     this.scheme = null;
     this.schemeId = null;
     this.loading = null;
@@ -86,6 +107,11 @@ class WebviewIme {
     this.target = null;
     this.swallowed = new Map();
     this.released = { code: '', time: 0 };
+    // 組字階段（尚未按 Enter 送出前）的操作步驟堆疊，支援組字內 Ctrl+Z / Ctrl+Y
+    this.compSteps = [];
+    this.compIndex = 0;
+    this._suppressInputRecord = false;
+
     this.taps = new TapDetector({
       onTap: (key) => {
         if (!this.featureEnabled) return;
@@ -118,15 +144,147 @@ class WebviewIme {
     this.onStateChange(this.snapshot());
   }
 
+  emitHistoryChange(el) {
+    const activeEl = el || this.target || editableOf(deepActive());
+    const canCompUndo = this.compIndex > 0;
+    const canCompRedo = this.compIndex < this.compSteps.length;
+    this.onHistoryStateChange({
+      canUndo: canCompUndo || Boolean(activeEl && isField(activeEl) && this.history.canUndo(activeEl)),
+      canRedo: canCompRedo || Boolean(activeEl && isField(activeEl) && this.history.canRedo(activeEl)),
+    });
+  }
+
+  _clearComposingHistory() {
+    this.compSteps = [];
+    this.compIndex = 0;
+  }
+
+  /**
+   * 記錄組字區內的一步操作（供 Ctrl+Z / Ctrl+Y 重播）
+   */
+  _recordComposingStep(step, wasComposing) {
+    if (!this.composing) {
+      this._clearComposingHistory();
+      return;
+    }
+    if (!wasComposing && this.compIndex === 0) {
+      this.compSteps = [];
+    } else if (this.compIndex < this.compSteps.length) {
+      this.compSteps.length = this.compIndex;
+    }
+    this.compSteps.push(step);
+    this.compIndex = this.compSteps.length;
+  }
+
+  /**
+   * 重播前 k 步組字操作以精準還原組字區（含選字游標與候選視窗）
+   * @param {number} targetIndex
+   */
+  _replayComposingTo(targetIndex) {
+    if (!this.scheme) return;
+    this.special.cancel();
+    this.scheme.reset();
+    this.user.silentReplay = true;
+    try {
+      for (let i = 0; i < targetIndex; i++) {
+        const step = this.compSteps[i];
+        if (step.op === 'feed') {
+          this._execFeedRaw(step.input, true);
+        } else if (step.op === 'selectAt') {
+          const win = this.scheme.cand || this.scheme.assoc;
+          if (win) this.scheme.selectAt(step.value);
+        }
+      }
+    } finally {
+      this.user.silentReplay = false;
+    }
+    this.compIndex = targetIndex;
+  }
+
+  /**
+   * 執行復原上一步（優先復原組字區步驟，組字區為空時復原輸入框文字）
+   * @param {HTMLElement | null} [explicitField]
+   * @returns {boolean}
+   */
+  undo(explicitField) {
+    if (this.compIndex > 0 && this.scheme) {
+      this._replayComposingTo(this.compIndex - 1);
+      this.render();
+      this.emitHistoryChange();
+      return true;
+    }
+    const field = explicitField || this.target || editableOf(deepActive());
+    if (field && isField(field)) {
+      this._clearComposingHistory();
+      const ok = this.history.undo(/** @type {any} */ (field));
+      this.render();
+      this.emitHistoryChange(field);
+      return ok;
+    }
+    return false;
+  }
+
+  /**
+   * 執行下一步／重做（優先重做組字區步驟，否則重做輸入框文字）
+   * @param {HTMLElement | null} [explicitField]
+   * @returns {boolean}
+   */
+  redo(explicitField) {
+    if (this.compIndex < this.compSteps.length && this.scheme) {
+      this._replayComposingTo(this.compIndex + 1);
+      this.render();
+      this.emitHistoryChange();
+      return true;
+    }
+    const field = explicitField || this.target || editableOf(deepActive());
+    if (field && isField(field)) {
+      this._clearComposingHistory();
+      const ok = this.history.redo(/** @type {any} */ (field));
+      this.render();
+      this.emitHistoryChange(field);
+      return ok;
+    }
+    return false;
+  }
+
+  /**
+   * 供外部在切換卡片或重設表單時重置欄位歷史基準點
+   * @param {HTMLInputElement | HTMLTextAreaElement} el
+   */
+  resetFieldHistory(el) {
+    this._clearComposingHistory();
+    this.history.reset(el);
+    this.emitHistoryChange(el);
+  }
+
+  /**
+   * 供外部程式插入文字（如貼上並自動轉表格）並寫入一筆獨立可復原步驟
+   * @param {HTMLInputElement | HTMLTextAreaElement} el
+   * @param {string} text
+   * @param {string} [tag]
+   */
+  insertUndoableFieldText(el, text, tag = 'paste') {
+    if (!el || !isField(el)) return;
+    if (this.composing) this.flush();
+    this._clearComposingHistory();
+    this.history.syncSelectionBeforeEdit(el);
+    this._suppressInputRecord = true;
+    try {
+      el.focus();
+      insertText(el, text);
+    } finally {
+      this._suppressInputRecord = false;
+    }
+    this.history.push(el, tag, false);
+    this.emitHistoryChange(el);
+  }
+
   start() {
     this.listen();
     this.focus(deepActive());
     this.emitChange();
   }
 
-  /**
-   * 套用來自 Extension Host 的設定與狀態同步
-   */
   applyHostConfig(payload) {
     if (!payload || typeof payload !== 'object') return;
     if (payload.settings && typeof payload.settings === 'object') {
@@ -146,11 +304,6 @@ class WebviewIme {
     this.emitChange();
   }
 
-  /**
-   * 開啟或關閉內建中文輸入法功能
-   * @param {boolean} flag
-   * @param {boolean} [persist]
-   */
   setEnabled(flag, persist = true) {
     const next = Boolean(flag);
     if (this.featureEnabled === next) {
@@ -160,6 +313,7 @@ class WebviewIme {
     this.featureEnabled = next;
     if (!next) {
       if (this.composing) this.flush();
+      this._clearComposingHistory();
       this.queue = [];
       this.taps.reset();
       this.swallowed.clear();
@@ -199,6 +353,7 @@ class WebviewIme {
     if (old.chinese && !this.state.chinese) {
       this.special.cancel();
       if (this.scheme) this.scheme.leaveChinese();
+      if (!this.composing) this._clearComposingHistory();
     }
     if (old.scheme !== this.state.scheme && this.composing) this.flush();
     if (this.featureEnabled) {
@@ -245,15 +400,11 @@ class WebviewIme {
     this.render();
   }
 
-  /**
-   * 向 Extension Host 請求載入所需詞庫檔案
-   */
   prepare() {
     if (!this.featureEnabled) return;
     const id = this.state.scheme;
     if (!this.state.chinese || !this.target || this.schemeId === id || this.loading === id) return;
 
-    // 檢查詞庫是否已在前端記憶體中
     const needed = id === 'cangjie'
       ? ['cangjie.txt', 'big5.txt']
       : (id === 'pinyin' ? ['bopomofo.txt', 'pinyin.json', 'big5.txt'] : ['bopomofo.txt', 'big5.txt']);
@@ -276,9 +427,6 @@ class WebviewIme {
     });
   }
 
-  /**
-   * 接收 Extension Host 傳回的詞庫內容
-   */
   receiveDictResponse(msg) {
     const id = this.pendingLoads.get(msg.reqId);
     this.pendingLoads.delete(msg.reqId);
@@ -307,7 +455,7 @@ class WebviewIme {
     this.render();
   }
 
-  feed(input) {
+  _execFeedRaw(input, isReplay = false) {
     let r;
     if (this.special.active) {
       r = this.special.handle(input);
@@ -319,8 +467,19 @@ class WebviewIme {
       this.special.start();
       r = {};
     } else r = this.scheme.handle(input);
-    if (r.commit) this.commit(r.commit);
-    if (r.bell) this.bell(r.bell);
+
+    if (!isReplay) {
+      if (r.commit) this.commit(r.commit);
+      if (r.bell) this.bell(r.bell);
+    }
+    return r;
+  }
+
+  feed(input) {
+    const wasComposing = this.composing;
+    const r = this._execFeedRaw(input, false);
+    this._recordComposingStep({ op: 'feed', input }, wasComposing);
+    this.emitHistoryChange();
     return !!r.passthrough;
   }
 
@@ -330,28 +489,52 @@ class WebviewIme {
 
   commit(text) {
     if (!this.target || !text) return;
-    if (editableOf(deepActive()) === this.target) insertText(this.target, text);
-    else insertDetached(this.target, text);
+    const el = this.target;
+    if (isField(el)) {
+      this.history.syncSelectionBeforeEdit(/** @type {any} */ (el));
+    }
+    this._suppressInputRecord = true;
+    try {
+      if (editableOf(deepActive()) === el) insertText(el, text);
+      else insertDetached(el, text);
+    } finally {
+      this._suppressInputRecord = false;
+    }
+    if (isField(el)) {
+      this.history.push(/** @type {any} */ (el), 'ime', false);
+      this.emitHistoryChange(el);
+    }
   }
 
   flush() {
     this.special.cancel();
     if (this.scheme && this.scheme.isComposing()) this.commit(this.scheme.flush());
+    this._clearComposingHistory();
     this.render();
+    this.emitHistoryChange();
   }
 
   focus(el) {
-    const next = this.featureEnabled ? editableOf(el) : null;
-    if (next === this.target) return;
+    const editable = editableOf(el);
+    if (editable && isField(editable)) {
+      this.history.ensure(/** @type {any} */ (editable));
+    }
+    const next = this.featureEnabled ? editable : null;
+    if (next === this.target) {
+      this.emitHistoryChange(editable);
+      return;
+    }
     if (this.target && this.composing && !this.moving) {
       this.moving = true;
       this.flush();
       this.moving = false;
     }
+    this._clearComposingHistory();
     this.queue = [];
     this.target = next;
     this.prepare();
     this.render();
+    this.emitHistoryChange(editable);
   }
 
   listen() {
@@ -359,12 +542,37 @@ class WebviewIme {
     on('keydown', (e) => this.onKeyDown(e));
     on('keypress', (e) => this.swallowed.has(e.code) && this.eat(e));
     on('keyup', (e) => {
+      if (this.swallowed.delete(e.code)) {
+        this.released = { code: e.code, time: e.timeStamp };
+        this.eat(e);
+      }
       if (!this.featureEnabled) return;
       this.taps.keyup(e);
-      if (!this.swallowed.delete(e.code)) return;
-      this.released = { code: e.code, time: e.timeStamp };
-      this.eat(e);
     });
+
+    // 追蹤直接英數輸入／刪除／剪下等原生變更到 FieldUndoManager
+    window.addEventListener('beforeinput', (e) => {
+      if (this._suppressInputRecord || this.history.applying) return;
+      const field = editableOf(e.composedPath()[0]);
+      if (field && isField(field)) {
+        this.history.syncSelectionBeforeEdit(/** @type {any} */ (field));
+      }
+    }, true);
+
+    window.addEventListener('input', (e) => {
+      if (this._suppressInputRecord || this.history.applying) return;
+      const field = editableOf(e.composedPath()[0]);
+      if (field && isField(field)) {
+        const it = /** @type {InputEvent} */ (e).inputType || '';
+        if (it === 'historyUndo' || it === 'historyRedo') return;
+        const isDelete = it.startsWith('delete');
+        const isPasteOrDrop = it.includes('Paste') || it.includes('Drop') || it === 'insertFromPaste';
+        const tag = isPasteOrDrop ? 'paste' : (isDelete ? 'delete' : 'type');
+        this.history.push(/** @type {any} */ (field), tag, !isPasteOrDrop);
+        this.emitHistoryChange(field);
+      }
+    }, true);
+
     window.addEventListener('focusin', () => this.moving || this.focus(deepActive()), true);
     window.addEventListener('focusout', () => {
       if (this.moving) return;
@@ -416,8 +624,12 @@ class WebviewIme {
       case 'next': if (win) win.nextPage(); break;
       case 'expand': if (win) win.expanded = !win.expanded; break;
       case 'pick': {
-        const r = win ? this.scheme.selectAt(Number(hit.value)) : {};
+        const wasComposing = this.composing;
+        const idx = Number(hit.value);
+        const r = win ? this.scheme.selectAt(idx) : {};
         if (r.commit) this.commit(r.commit);
+        this._recordComposingStep({ op: 'selectAt', value: idx }, wasComposing);
+        this.emitHistoryChange();
         break;
       }
       default:
@@ -426,10 +638,32 @@ class WebviewIme {
   }
 
   onKeyDown(e) {
-    if (!this.featureEnabled) return;
     const el = editableOf(e.composedPath()[0]) || editableOf(deepActive());
-    if (el && el !== this.target) this.focus(el);
-    if (!this.target || !el) return;
+    if (!el) return;
+    if (isField(el)) {
+      this.history.ensure(/** @type {any} */ (el));
+    }
+
+    // 無論內建輸入法開或關，只要不在系統原生 IME 組字中，皆支援輸入框與組字區的 Ctrl+Z / Ctrl+Y
+    if (!(e.isComposing || e.keyCode === 229)) {
+      const histAction = detectHistoryShortcut(e);
+      if (histAction === 'undo') {
+        this.undo(el);
+        this.swallowed.set(e.code, e.timeStamp);
+        this.eat(e);
+        return;
+      }
+      if (histAction === 'redo') {
+        this.redo(el);
+        this.swallowed.set(e.code, e.timeStamp);
+        this.eat(e);
+        return;
+      }
+    }
+
+    if (!this.featureEnabled) return;
+    if (el !== this.target) this.focus(el);
+    if (!this.target) return;
     this.taps.keydown(e);
     if (MODIFIERS.has(e.key)) return;
     if (e.isComposing || e.keyCode === 229) return;
@@ -525,7 +759,6 @@ class WebviewIme {
       v = { preedit: v.preedit.slice(0, at) + pre + v.preedit.slice(at), caret: at + pre.length, anchor: at, candidates: null };
     }
     const s = this.state;
-    // 主頁面已有上方狀態列控制項；當焦點在 <dialog open> 模態視窗內時才額外顯示浮動狀態標籤
     const inModalDialog = Boolean(this.target && this.target.closest && this.target.closest('dialog[open]'));
     this.overlay.render(this.target, v, {
       chinese: s.chinese,
@@ -542,7 +775,7 @@ if (typeof window !== 'undefined') {
   window.createKnowledgeCardsIme = (bridge) => new WebviewIme(bridge);
 }
 
-module.exports = { WebviewIme, LABELS };
+module.exports = { WebviewIme, LABELS, detectHistoryShortcut };
 
 },
 'content/engine.js': function (module, exports, require) {
@@ -3439,6 +3672,244 @@ function charInput(e, shiftEnglish) {
 }
 
 module.exports = { isShiftLetter, charInput };
+
+},
+'content/history.js': function (module, exports, require) {
+'use strict';
+
+/**
+ * 跨平台（含 RHEL 8.8 Linux / Windows / macOS）輸入框復原（Ctrl+Z）與下一步（Ctrl+Y / Ctrl+Shift+Z）管理器。
+ *
+ * 解決問題：
+ *  1. Linux Chromium 原生 <textarea>/<input> 不支援 Ctrl+Y 下一步（或被當成 yank），且 setRangeText / 程式寫入會清空原生歷史。
+ *  2. VS Code CustomTextEditor 外層快捷鍵可能攔截 Ctrl+Z / Ctrl+Y。
+ *  3. 讓每次中文輸入法送出詞句（commit）、貼上表格、格式化表格與英文打字都成為乾淨可復原／重做的步驟。
+ */
+const { isField } = require('content/editable.js');
+
+const MAX_STEPS = 200;
+const COALESCE_MS = 380;
+
+/**
+ * @typedef {object} HistoryEntry
+ * @property {string} value
+ * @property {number} start
+ * @property {number} end
+ * @property {string} tag
+ * @property {number} time
+ */
+
+class FieldUndoManager {
+  constructor() {
+    /** @type {WeakMap<Element, { stack: HistoryEntry[], index: number }>} */
+    this.records = new WeakMap();
+    this.applying = false;
+  }
+
+  /**
+   * 讀取欄位目前狀態快照
+   * @param {HTMLInputElement | HTMLTextAreaElement} el
+   * @param {string} [tag]
+   * @returns {HistoryEntry}
+   */
+  _snap(el, tag = 'edit') {
+    const val = el.value ?? '';
+    const start = typeof el.selectionStart === 'number' ? el.selectionStart : val.length;
+    const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : start;
+    return {
+      value: val,
+      start,
+      end,
+      tag,
+      time: Date.now(),
+    };
+  }
+
+  /**
+   * 確保欄位已有初始歷史紀錄
+   * @param {HTMLInputElement | HTMLTextAreaElement} el
+   */
+  ensure(el) {
+    if (!el || !isField(el)) return null;
+    let rec = this.records.get(el);
+    if (!rec) {
+      rec = { stack: [this._snap(el, 'init')], index: 0 };
+      this.records.set(el, rec);
+    }
+    return rec;
+  }
+
+  /**
+   * 當載入另一張知識卡或清空表單時，重設該欄位的歷史基準點
+   * @param {HTMLInputElement | HTMLTextAreaElement} el
+   */
+  reset(el) {
+    if (!el || !isField(el)) return;
+    this.records.set(el, {
+      stack: [this._snap(el, 'init')],
+      index: 0,
+    });
+  }
+
+  /**
+   * 在程式或輸入法即將修改欄位前先同步游標位置到目前節點
+   * @param {HTMLInputElement | HTMLTextAreaElement} el
+   */
+  syncSelectionBeforeEdit(el) {
+    if (!el || !isField(el) || this.applying) return;
+    const rec = this.ensure(el);
+    if (!rec) return;
+    const cur = rec.stack[rec.index];
+    if (cur && cur.value === el.value) {
+      if (typeof el.selectionStart === 'number') cur.start = el.selectionStart;
+      if (typeof el.selectionEnd === 'number') cur.end = el.selectionEnd;
+    } else {
+      // 欄位曾被外部未通知地改過值，補上一筆基準快照
+      this.push(el, 'sync', false);
+    }
+  }
+
+  /**
+   * 記錄一筆新的歷史狀態
+   * @param {HTMLInputElement | HTMLTextAreaElement} el
+   * @param {string} [tag] 'ime' | 'type' | 'delete' | 'paste' | 'table'
+   * @param {boolean} [allowCoalesce] 是否允許合併短時間內的連續英數打字
+   */
+  push(el, tag = 'edit', allowCoalesce = false) {
+    if (!el || !isField(el) || this.applying) return;
+    const rec = this.ensure(el);
+    if (!rec) return;
+
+    const snap = this._snap(el, tag);
+    const cur = rec.stack[rec.index];
+    if (cur && cur.value === snap.value) {
+      cur.start = snap.start;
+      cur.end = snap.end;
+      return;
+    }
+
+    // 捨棄 redo 分支
+    if (rec.index < rec.stack.length - 1) {
+      rec.stack.length = rec.index + 1;
+    }
+
+    // 連續一般打字（非換行、非空白分詞、非中文組字送出）在短時間內合併為一步
+    if (
+      allowCoalesce &&
+      cur &&
+      cur.tag === tag &&
+      (tag === 'type' || tag === 'delete') &&
+      snap.time - cur.time <= COALESCE_MS
+    ) {
+      const diff = snap.value.length - cur.value.length;
+      const insertedChar = diff === 1 ? snap.value[snap.start - 1] : '';
+      const isWordBoundary = insertedChar === ' ' || insertedChar === '\n' || insertedChar === '\t';
+      if (!isWordBoundary && Math.abs(diff) <= 1) {
+        rec.stack[rec.index] = snap;
+        return;
+      }
+    }
+
+    rec.stack.push(snap);
+    if (rec.stack.length > MAX_STEPS) {
+      rec.stack.shift();
+    }
+    rec.index = rec.stack.length - 1;
+  }
+
+  /**
+   * @param {HTMLInputElement | HTMLTextAreaElement} el
+   * @returns {boolean}
+   */
+  canUndo(el) {
+    if (!el || !isField(el)) return false;
+    const rec = this.records.get(el);
+    return Boolean(rec && rec.index > 0);
+  }
+
+  /**
+   * @param {HTMLInputElement | HTMLTextAreaElement} el
+   * @returns {boolean}
+   */
+  canRedo(el) {
+    if (!el || !isField(el)) return false;
+    const rec = this.records.get(el);
+    return Boolean(rec && rec.index < rec.stack.length - 1);
+  }
+
+  /**
+   * 復原上一步 (Ctrl+Z)
+   * @param {HTMLInputElement | HTMLTextAreaElement} el
+   * @returns {boolean} 是否成功執行復原
+   */
+  undo(el) {
+    if (!el || !isField(el)) return false;
+    const rec = this.ensure(el);
+    if (!rec) return false;
+
+    // 若目前值與堆疊頂端不同，先存下目前狀態再退一步
+    const cur = rec.stack[rec.index];
+    if (cur && cur.value !== el.value) {
+      this.push(el, 'sync', false);
+    }
+    if (rec.index <= 0) return false;
+
+    rec.index -= 1;
+    this._applyEntry(el, rec.stack[rec.index], 'historyUndo');
+    return true;
+  }
+
+  /**
+   * 下一步／重做 (Ctrl+Y / Ctrl+Shift+Z)
+   * @param {HTMLInputElement | HTMLTextAreaElement} el
+   * @returns {boolean} 是否成功執行下一步
+   */
+  redo(el) {
+    if (!el || !isField(el)) return false;
+    const rec = this.records.get(el);
+    if (!rec || rec.index >= rec.stack.length - 1) return false;
+
+    rec.index += 1;
+    this._applyEntry(el, rec.stack[rec.index], 'historyRedo');
+    return true;
+  }
+
+  /**
+   * @param {HTMLInputElement | HTMLTextAreaElement} el
+   * @param {HistoryEntry} entry
+   * @param {'historyUndo' | 'historyRedo'} inputType
+   */
+  _applyEntry(el, entry, inputType) {
+    this.applying = true;
+    try {
+      const proto = el.localName === 'textarea'
+        ? (typeof HTMLTextAreaElement !== 'undefined' ? HTMLTextAreaElement.prototype : null)
+        : (typeof HTMLInputElement !== 'undefined' ? HTMLInputElement.prototype : null);
+      const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : null;
+      if (setter) {
+        setter.call(el, entry.value);
+      } else {
+        el.value = entry.value;
+      }
+      if (typeof el.setSelectionRange === 'function') {
+        try {
+          el.setSelectionRange(entry.start, entry.end);
+        } catch {
+          // type=email 等不支援 selectionRange 時忽略
+        }
+      }
+      if (typeof InputEvent === 'function') {
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType }));
+      } else {
+        el.dispatchEvent({ type: 'input', bubbles: true });
+      }
+    } finally {
+      this.applying = false;
+    }
+  }
+}
+
+module.exports = { FieldUndoManager };
 
 }
 };

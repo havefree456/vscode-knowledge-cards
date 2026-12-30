@@ -1,0 +1,475 @@
+// @ts-check
+'use strict';
+
+/**
+ * 全插件共用多語系字典（預設英文 'en'，可隨時即時切換為繁體中文 'zh-TW'）。
+ * 同時供 Extension Host (Node.js) 與 Webview 前端共用。
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory();
+  } else {
+    // @ts-ignore
+    root.KCardsI18n = factory();
+  }
+})(typeof self !== 'undefined' ? self : this, function () {
+  /** @typedef {'en' | 'zh-TW'} LangCode */
+
+  /** @type {Record<LangCode, Record<string, string>>} */
+  const STRINGS = {
+    en: {
+      // App & Header
+      appTitle: 'Knowledge Cards',
+      folderTooltip: 'Configure unified storage folder',
+      imeToggleLabel: 'Chinese IME',
+      imeModeZh: '中',
+      imeModeEn: 'EN',
+      imeModeAria: 'Toggle Chinese / English mode (Shift)',
+      imeSchemeAria: 'Select Chinese input scheme',
+      imeSchemeZhuyin: 'Zhuyin',
+      imeSchemePinyin: 'Pinyin',
+      imeSchemeCangjie: 'Cangjie',
+      imeWidthHalf: 'Half',
+      imeWidthFull: 'Full',
+      imeWidthAria: 'Toggle Full / Half width (Shift+Space)',
+      langSwitchAria: 'Switch plugin language (English / 中文)',
+      copyPathBtn: 'Copy Path',
+      reviewBtn: 'Flashcards',
+      jsonBtn: '{ } JSON',
+      deleteDeckBtn: 'Delete Library',
+      fixJsonBtn: 'Open Raw JSON to Fix',
+
+      // Left Editor Pane
+      modePillCreate: 'NEW CARD',
+      modePillEdit: 'EDITING',
+      headingCreate: 'Create Knowledge Card',
+      headingEdit: 'Edit Knowledge Card',
+      dirtyBadge: '● Unsaved changes',
+      createdPrefix: 'Created: ',
+      updatedPrefix: 'Updated: ',
+      switchCreateBtn: '＋ Create New Card',
+      resetBtn: 'Clear',
+      moveCardBtn: '⇄ Move to Library',
+      deleteCardBtn: 'Delete Card',
+      saveCreateBtn: '＋ Add to Library (Ctrl+S)',
+      saveEditBtn: 'Save Changes (Ctrl+S)',
+
+      titleLabel: 'Card Title (Required)',
+      titlePlaceholder: 'Enter card title (e.g., AXI4 Write Channel Handshake)…',
+      titleRequiredMsg: 'Please enter a card title',
+      pinLabel: 'Pin Star',
+      tagsLabel: 'Tags',
+      tagsPlaceholder: 'Comma-separated, e.g., Verilog, AXI, Timing',
+      sourceLabel: 'Source',
+      sourcePlaceholder: 'File & lines, e.g., rtl/axi_master.v:42-68',
+      jumpBtn: '↗ Open',
+
+      workbenchTitle: 'Card Notes',
+      undoBtn: 'Undo',
+      undoAria: 'Undo last step (Ctrl+Z)',
+      redoBtn: 'Redo',
+      redoAria: 'Redo next step (Ctrl+Y)',
+      fixTableBtn: 'Fix / Align Tables',
+      layoutEdit: 'Edit',
+      layoutSplit: 'Split',
+      layoutPreview: 'Preview',
+      contentPlaceholder: 'Write Markdown notes, code snippets, or paste tables from Claude Code CLI / ChipAgents (auto-aligned)…',
+      emptyMarkdown: '(No content yet)',
+      tableRegionAria: 'Data table',
+      codeRegionAria: 'Code block',
+
+      // Splitter
+      splitterAria: 'Drag to resize editor and browser panes (double-click to reset 3:1 ratio)',
+      toastResetRatio: 'Reset pane ratio to 3 : 1',
+
+      // Right Browser & Deck Info
+      deckInfoSummary: 'Library Overview',
+      deckInfoNoDesc: 'No description yet (click Edit to add details)',
+      editShortBtn: '✎ Edit',
+      moveShortBtn: '⇄ Move',
+      statTotal: 'Total Cards',
+      statPinned: '★ Pinned',
+      statTags: '# Tags',
+      metaPath: 'Location',
+      metaCreated: 'Created',
+      metaUpdated: 'Updated',
+
+      browserHeading: 'Browse & Search',
+      viewCompact: 'Compact',
+      viewExpanded: 'Expanded',
+      searchPlaceholder: 'Search title, content, tags…',
+      allTagsOption: 'All Tags',
+      sortUpdated: 'Sort: Updated',
+      sortCreated: 'Sort: Created',
+      sortTitle: 'Sort: Title',
+      emptyDeckHint: 'No cards in this library yet. Write a title and notes on the left to add your first card!',
+      noFilterMatchHint: 'No cards match the current search or tag filter.',
+      copyShortBtn: 'Copy',
+      copiedCardToast: 'Copied "{0}" to clipboard',
+      justNow: 'Just now',
+      minsAgo: '{0}m ago',
+      hoursAgo: '{0}h ago',
+
+      // Dialogs
+      editDeckDialogTitle: 'Edit Library Information',
+      deckNameLabel: 'Library Name *',
+      deckNameRequiredMsg: 'Please enter a library name',
+      deckDescLabel: 'Description',
+      deckDescPlaceholder: 'Describe the study topic, project, or purpose of this library…',
+      cancelBtn: 'Cancel',
+      saveDeckBtn: 'Save Info',
+
+      moveCardDialogTitle: 'Move Card to Another Library',
+      moveTargetLabel: 'Target Knowledge Card Library (.kcards)',
+      createNewTargetOpt: '＋ Create new library in unified folder and move…',
+      newTargetNameLabel: 'New Library Name *',
+      newTargetNamePlaceholder: 'e.g., Digital IC Timing Notes',
+      newTargetNameHint: 'A new .kcards file will be created in your unified storage folder.',
+      confirmMoveBtn: 'Move Card',
+
+      confirmDeleteDeckTitle: 'Delete this Knowledge Card Library?',
+      confirmDeleteDeckDesc: 'This will delete "{0}" ({1}) and all {2} cards inside it.',
+      confirmDeleteCardTitle: 'Delete this Knowledge Card?',
+      confirmDeleteCardDesc: 'This will remove "{0}" from the library.',
+      confirmDeleteBtn: 'Delete',
+
+      reviewDialogTitle: 'Flashcard Review',
+      reviewPrompt: 'Recall the key points of this card first, then click "Reveal Answer" (or press Space) to check.',
+      reviewPrevBtn: '← Prev',
+      reviewNextBtn: 'Next →',
+      reviewShowBtn: 'Reveal Answer (Space)',
+      reviewHideBtn: 'Hide Answer (Space)',
+      reviewLoadEditBtn: 'Edit Card',
+      reviewCloseBtn: 'Finish',
+      noReviewCardsToast: 'No cards available to review',
+
+      // Toasts
+      imeEnabledToast: 'Built-in Chinese IME enabled (press Shift to toggle ZH / EN)',
+      imeDisabledToast: 'Built-in Chinese IME disabled',
+      webTableConvertedToast: 'Converted web table to aligned Markdown table (Ctrl+Z to undo)',
+      cliTableConvertedToast: 'Auto-repaired and aligned pasted table (Ctrl+Z to undo)',
+      noTableToFixToast: 'No tables found that need repair or alignment',
+      tableAlignedToast: 'Repaired and aligned tables (Ctrl+Z to undo)',
+      pathCopiedToast: 'Copied library path to clipboard',
+      cardAddedToast: 'Added card "{0}"',
+      cardSavedToast: 'Saved card changes',
+      cardDeletedToast: 'Deleted card "{0}"',
+      deckMetaSavedToast: 'Updated library info',
+      cardMovedToast: 'Moved "{0}" to "{1}"',
+
+      // Extension Host / TreeView / QuickPicks
+      untitledDeck: 'Knowledge Library',
+      untitledCard: 'Untitled Card',
+      externalTag: '[External]',
+      jsonErrorDesc: 'Invalid JSON',
+      cardsCountUnit: '{0} cards',
+      ttFilePath: 'File Path',
+      ttCardCount: 'Cards',
+      ttCreated: 'Created',
+      ttUpdated: 'Last Modified',
+      ttLibrary: 'Library',
+      ttTags: 'Tags',
+      ttSource: 'Source',
+      lastUsedTag: 'Last used',
+      createNewDeckPick: '$(new-file) ＋ Create new library (.kcards) in unified folder…',
+      storedInDetail: 'Stored in {0}',
+      noDecksInfo: 'No .kcards libraries found in the unified folder yet. Please create one first.',
+      selectDeckTitle: 'Select Knowledge Card Library (.kcards)',
+      selectDeckPlaceholder: 'Choose a library',
+      createDeckInputTitle: 'New Knowledge Card Library (stored in {0}/)',
+      createDeckInputPrompt: 'Enter library name (or subfolder path like verilog/axi-notes)',
+      createDeckInputPlaceholder: 'e.g., Digital Logic Study Notes',
+      nameEmptyError: 'Name cannot be empty',
+      createDeckDescTitle: 'Library Description (Optional)',
+      createDeckDescPrompt: 'Enter a short topic summary, or press Enter to skip',
+      createDeckDescPlaceholder: 'Key concepts, spec tables, and code snippets',
+      overwriteWarn: '"{0}" already exists in the unified folder. Overwrite it?',
+      overwriteBtn: 'Overwrite',
+      sampleDeckName: 'Software & Hardware Study Notes (Sample)',
+      folderPickBrowse: '$(folder-opened) Browse and select storage folder…',
+      folderPickBrowseDetail: 'Choose a workspace subfolder or an external shared folder across projects',
+      folderPickCurrent: 'Current: {0}',
+      folderPickInput: '$(edit) Enter folder path manually…',
+      folderPickInputDetail: 'Relative path (under workspace root) or absolute path',
+      folderPickReset: '$(discard) Reset to default folder ({0})',
+      folderPickResetDetail: 'Store under root knowledge-cards/ folder',
+      folderPickTitle: 'Unified Knowledge Cards Folder Settings',
+      folderPickPlaceholder: 'Current unified storage path: {0}',
+      folderInputTitle: 'Enter Unified Storage Folder Path',
+      folderInputPrompt: 'Relative paths resolve under workspace root; absolute paths can be shared across workspaces',
+      folderDialogTitle: 'Select Unified Folder for Knowledge Card Libraries (.kcards)',
+      folderDialogBtn: 'Set as Storage Folder',
+      folderUpdatedInfo: 'Unified storage folder set to "{0}".',
+      migratePrompt: 'Found {0} existing .kcards libraries in "{1}". Move them to "{2}" as well?',
+      migrateYes: 'Move Libraries',
+      migrateNo: 'Switch Folder Only',
+      migratedInfo: 'Moved {0} libraries to "{1}".',
+      searchAllTitle: 'Search All Knowledge Cards ({0} cards)',
+      searchAllPlaceholder: 'Type keywords to search title, library, tags, or content…',
+      noCardsInWorkspace: 'No knowledge cards found across any library.',
+      copiedPathInfo: 'Copied library path: {0}',
+      exportMdTitle: 'Export Knowledge Card Library as Markdown',
+      editDeckNameTitle: 'Edit Library Name',
+      editDeckDescTitle: 'Edit Library Description',
+      updatedDeckInfo: 'Updated library "{0}".',
+      moveDeckTitle: 'Move Library (relative to {0}/)',
+      moveDeckPrompt: 'Enter new filename or subfolder path (e.g., archive/notes.kcards)',
+      movedDeckInfo: 'Moved library to "{0}".',
+      deleteDeckConfirm: 'Delete library "{0}" ({1}, {2} cards)?',
+      deletedDeckInfo: 'Deleted library "{0}".',
+      selectTextFirstInfo: 'Select text or code in the active editor first to capture as a knowledge card.',
+      captureDefaultTitle: '{0} Study Excerpt',
+      moveCardPickTitle: 'Move Card "{0}"',
+      moveCardPickPlaceholder: 'Choose target library',
+      deleteCardConfirm: 'Delete card "{0}" from "{1}"?',
+      sourceNotFoundWarn: 'Source file not found: "{0}".',
+      langPickTitle: 'Select Knowledge Cards Language / 選擇介面語言',
+      langChangedInfo: 'Knowledge Cards language set to English.',
+    },
+
+    'zh-TW': {
+      // App & Header
+      appTitle: '知識卡庫',
+      folderTooltip: '設定統一存放資料夾',
+      imeToggleLabel: '中文輸入',
+      imeModeZh: '中',
+      imeModeEn: '英',
+      imeModeAria: '切換中英文模式 (Shift)',
+      imeSchemeAria: '選擇中文輸入法方案',
+      imeSchemeZhuyin: '注音',
+      imeSchemePinyin: '拼音',
+      imeSchemeCangjie: '倉頡',
+      imeWidthHalf: '半',
+      imeWidthFull: '全',
+      imeWidthAria: '切換全形半形 (Shift+Space)',
+      langSwitchAria: '切換插件介面語言 (English / 中文)',
+      copyPathBtn: '複製路徑',
+      reviewBtn: '翻卡複習',
+      jsonBtn: '{ } JSON',
+      deleteDeckBtn: '刪除卡庫',
+      fixJsonBtn: '開啟 JSON 純文字修復',
+
+      // Left Editor Pane
+      modePillCreate: '建立新卡',
+      modePillEdit: '編輯模式',
+      headingCreate: '建立新知識卡',
+      headingEdit: '編輯知識卡',
+      dirtyBadge: '● 尚未儲存變更',
+      createdPrefix: '建立：',
+      updatedPrefix: '修改：',
+      switchCreateBtn: '＋ 切換為建立新卡',
+      resetBtn: '清空',
+      moveCardBtn: '⇄ 移至其他卡庫',
+      deleteCardBtn: '刪除卡片',
+      saveCreateBtn: '＋ 新增至卡庫 (Ctrl+S)',
+      saveEditBtn: '儲存修改 (Ctrl+S)',
+
+      titleLabel: '知識卡標題（必填）',
+      titlePlaceholder: '輸入知識卡標題（例如：AXI4 Write Channel 握手機制）…',
+      titleRequiredMsg: '請輸入知識卡標題',
+      pinLabel: '置頂重點',
+      tagsLabel: '標籤',
+      tagsPlaceholder: '以逗號分隔，如：Verilog, AXI, 時序',
+      sourceLabel: '來源',
+      sourcePlaceholder: '檔案路徑與行號，如：rtl/axi_master.v:42-68',
+      jumpBtn: '↗ 跳轉',
+
+      workbenchTitle: '筆記內文',
+      undoBtn: '復原',
+      undoAria: '復原上一步 (Ctrl+Z)',
+      redoBtn: '下一步',
+      redoAria: '下一步 (Ctrl+Y)',
+      fixTableBtn: '修復／對齊表格',
+      layoutEdit: '純編輯',
+      layoutSplit: '並排預覽',
+      layoutPreview: '純預覽',
+      contentPlaceholder: '在此撰寫 Markdown 學習筆記、程式碼，或直接貼上 Claude Code CLI／ChipAgents 的表格（自動轉換對齊）…',
+      emptyMarkdown: '（尚無內文）',
+      tableRegionAria: '筆記資料表格',
+      codeRegionAria: '程式碼區塊',
+
+      // Splitter
+      splitterAria: '拖曳調整左右區塊寬度（雙擊重設為 3:1 比例）',
+      toastResetRatio: '已重設左右區塊比例為 3 : 1',
+
+      // Right Browser & Deck Info
+      deckInfoSummary: '知識卡庫基本資訊',
+      deckInfoNoDesc: '尚未填寫卡庫說明（點擊右上「編輯」可補充主題說明）',
+      editShortBtn: '✎ 編輯',
+      moveShortBtn: '⇄ 移動',
+      statTotal: '總知識卡',
+      statPinned: '★ 置頂重點',
+      statTags: '# 標籤數',
+      metaPath: '檔案位置',
+      metaCreated: '建立時間',
+      metaUpdated: '上次修改',
+
+      browserHeading: '查看／搜尋知識卡',
+      viewCompact: '摘要',
+      viewExpanded: '展開',
+      searchPlaceholder: '搜尋標題、內文、標籤…',
+      allTagsOption: '所有標籤',
+      sortUpdated: '上次修改',
+      sortCreated: '建立時間',
+      sortTitle: '標題名稱',
+      emptyDeckHint: '此卡庫目前尚無知識卡，請直接在左側輸入標題與筆記並儲存！',
+      noFilterMatchHint: '找不到符合搜尋／標籤條件的知識卡。',
+      copyShortBtn: '複製',
+      copiedCardToast: '已複製《{0}》內容',
+      justNow: '剛剛',
+      minsAgo: '{0} 分鐘前',
+      hoursAgo: '{0} 小時前',
+
+      // Dialogs
+      editDeckDialogTitle: '編輯知識卡庫基本資訊',
+      deckNameLabel: '知識卡庫名稱 *',
+      deckNameRequiredMsg: '請輸入知識卡庫名稱',
+      deckDescLabel: '知識卡庫說明',
+      deckDescPlaceholder: '描述此知識卡庫的學習主題、專案或用途…',
+      cancelBtn: '取消',
+      saveDeckBtn: '儲存卡庫資訊',
+
+      moveCardDialogTitle: '移動知識卡至其他知識卡庫',
+      moveTargetLabel: '選擇目標知識卡庫 (.kcards)',
+      createNewTargetOpt: '＋ 在統一資料夾建立新知識卡庫並移入…',
+      newTargetNameLabel: '新知識卡庫名稱 *',
+      newTargetNamePlaceholder: '例如：數位 IC 時序筆記',
+      newTargetNameHint: '將在統一存放資料夾自動建立新的 .kcards 檔案並把此知識卡移入。',
+      confirmMoveBtn: '確認移動',
+
+      confirmDeleteDeckTitle: '確定刪除此知識卡庫？',
+      confirmDeleteDeckDesc: '即將刪除「{0}」({1}) 及其內含的 {2} 張知識卡。',
+      confirmDeleteCardTitle: '確定刪除此張知識卡？',
+      confirmDeleteCardDesc: '即將從卡庫移除知識卡《{0}》。',
+      confirmDeleteBtn: '確定刪除',
+
+      reviewDialogTitle: '知識卡翻卡複習',
+      reviewPrompt: '先在腦中回想這張知識卡的核心重點，再點擊下方「顯示內文解答」（或按空白鍵）核對。',
+      reviewPrevBtn: '← 上一張',
+      reviewNextBtn: '下一張 →',
+      reviewShowBtn: '顯示內文解答 (Space)',
+      reviewHideBtn: '隱藏解答 (Space)',
+      reviewLoadEditBtn: '載入編輯',
+      reviewCloseBtn: '結束複習',
+      noReviewCardsToast: '目前沒有可複習的知識卡',
+
+      // Toasts
+      imeEnabledToast: '已啟用內建中文輸入法（按 Shift 切換中／英）',
+      imeDisabledToast: '已停用內建中文輸入法',
+      webTableConvertedToast: '已自動將網頁表格轉為對齊的 Markdown 表格（Ctrl+Z 可復原）',
+      cliTableConvertedToast: '已自動修復並對齊貼上的表格（Ctrl+Z 可復原）',
+      noTableToFixToast: '目前內文沒有需要修復或重新對齊的表格',
+      tableAlignedToast: '已修復並依中日韓字寬對齊表格（Ctrl+Z 可復原）',
+      pathCopiedToast: '已複製知識卡庫引用路徑至剪貼簿',
+      cardAddedToast: '已新增知識卡《{0}》',
+      cardSavedToast: '已儲存知識卡修改',
+      cardDeletedToast: '已刪除知識卡《{0}》',
+      deckMetaSavedToast: '已更新知識卡庫資訊',
+      cardMovedToast: '已將《{0}》移至「{1}」',
+
+      // Extension Host / TreeView / QuickPicks
+      untitledDeck: '知識卡庫',
+      untitledCard: '未命名知識卡',
+      externalTag: '[外部]',
+      jsonErrorDesc: 'JSON 格式錯誤',
+      cardsCountUnit: '{0} 張卡',
+      ttFilePath: '檔案路徑',
+      ttCardCount: '知識卡數量',
+      ttCreated: '建立時間',
+      ttUpdated: '上次修改',
+      ttLibrary: '所屬卡庫',
+      ttTags: '標籤',
+      ttSource: '來源',
+      lastUsedTag: '上次使用',
+      createNewDeckPick: '$(new-file) ＋ 在統一資料夾建立新知識卡庫 (.kcards)…',
+      storedInDetail: '存放於 {0}',
+      noDecksInfo: '目前統一存放資料夾中尚無 .kcards 知識卡庫，請先新增知識卡庫。',
+      selectDeckTitle: '選擇知識卡庫 (.kcards)',
+      selectDeckPlaceholder: '請選擇要操作的知識卡庫',
+      createDeckInputTitle: '新增知識卡庫（統一存放於 {0}/）',
+      createDeckInputPrompt: '請輸入知識卡庫名稱（亦可輸入子資料夾如 verilog/axi-notes）',
+      createDeckInputPlaceholder: '例如：數位邏輯設計筆記',
+      nameEmptyError: '名稱不可為空白',
+      createDeckDescTitle: '知識卡庫說明（選填）',
+      createDeckDescPrompt: '輸入簡短主題說明，可直接按 Enter 略過',
+      createDeckDescPlaceholder: '記錄學習過程中的重點整理、規格表與程式碼摘錄',
+      overwriteWarn: '統一資料夾中已存在「{0}」，是否覆寫？',
+      overwriteBtn: '覆寫',
+      sampleDeckName: '程式開發學習筆記（範例）',
+      folderPickBrowse: '$(folder-opened) 瀏覽並選擇存放資料夾…',
+      folderPickBrowseDetail: '可選擇工作區內的子資料夾，或工作區外的跨專案共用資料夾',
+      folderPickCurrent: '目前：{0}',
+      folderPickInput: '$(edit) 手動輸入資料夾路徑…',
+      folderPickInputDetail: '輸入相對路徑（如 knowledge-cards）或完整絕對路徑',
+      folderPickReset: '$(discard) 重設為預設資料夾 ({0})',
+      folderPickResetDetail: '存放在根目錄下的 knowledge-cards 資料夾',
+      folderPickTitle: '統一管理知識卡庫 — 設定存放資料夾',
+      folderPickPlaceholder: '目前統一存放位置：{0}',
+      folderInputTitle: '輸入知識卡庫統一存放資料夾路徑',
+      folderInputPrompt: '相對路徑將建立於工作區根目錄下；絕對路徑可用於多專案共用同一卡庫目錄',
+      folderDialogTitle: '選擇統一存放知識卡庫 (.kcards) 的資料夾',
+      folderDialogBtn: '設為知識卡庫資料夾',
+      folderUpdatedInfo: '知識卡庫統一存放資料夾已設為「{0}」。',
+      migratePrompt: '原資料夾「{1}」內有 {0} 個知識卡庫 (.kcards)，是否一併搬移至新資料夾「{2}」？',
+      migrateYes: '一併搬移',
+      migrateNo: '僅切換資料夾',
+      migratedInfo: '已將 {0} 個知識卡庫搬移至「{1}」。',
+      searchAllTitle: '搜尋知識卡（共 {0} 張）',
+      searchAllPlaceholder: '輸入關鍵字搜尋標題、卡庫、標籤或筆記內文…',
+      noCardsInWorkspace: '目前所有知識卡庫中尚無任何知識卡。',
+      copiedPathInfo: '已複製卡庫路徑：{0}',
+      exportMdTitle: '匯出知識卡庫為 Markdown',
+      editDeckNameTitle: '編輯知識卡庫名稱',
+      editDeckDescTitle: '編輯知識卡庫說明',
+      updatedDeckInfo: '已更新知識卡庫「{0}」的資訊。',
+      moveDeckTitle: '移動知識卡庫（相對於統一資料夾 {0}/）',
+      moveDeckPrompt: '輸入新檔名或子資料夾路徑（例如 archive/old-notes.kcards）',
+      movedDeckInfo: '已將知識卡庫移動至「{0}」。',
+      deleteDeckConfirm: '確定要刪除知識卡庫「{0}」（{1}，共 {2} 張知識卡）嗎？',
+      deletedDeckInfo: '已刪除知識卡庫「{0}」。',
+      selectTextFirstInfo: '請先在編輯器中選取要記錄為知識卡的文字或程式碼段落。',
+      captureDefaultTitle: '{0} 學習摘錄',
+      moveCardPickTitle: '移動知識卡《{0}》',
+      moveCardPickPlaceholder: '選擇要移入的目標知識卡庫',
+      deleteCardConfirm: '確定要從「{1}」刪除知識卡《{0}》嗎？',
+      sourceNotFoundWarn: '找不到來源檔案「{0}」。',
+      langPickTitle: 'Select Knowledge Cards Language / 選擇介面語言',
+      langChangedInfo: '知識卡庫介面語言已切換為繁體中文。',
+    },
+  };
+
+  /**
+   * 正規化語系代碼（預設 'en'）
+   * @param {unknown} raw
+   * @returns {LangCode}
+   */
+  function normalizeLang(raw) {
+    if (typeof raw === 'string' && raw.toLowerCase().startsWith('zh')) {
+      return 'zh-TW';
+    }
+    return 'en';
+  }
+
+  /**
+   * 依語系與參數格式化訊息（例如 t('en', 'cardsCountUnit', 5) -> "5 cards"）
+   * @param {unknown} lang
+   * @param {string} key
+   * @param {...(string | number)} args
+   * @returns {string}
+   */
+  function t(lang, key, ...args) {
+    const code = normalizeLang(lang);
+    const dict = STRINGS[code] || STRINGS.en;
+    let template = dict[key] ?? STRINGS.en[key] ?? key;
+    args.forEach((val, idx) => {
+      template = template.split(`{${idx}}`).join(String(val));
+    });
+    return template;
+  }
+
+  return {
+    STRINGS,
+    normalizeLang,
+    t,
+  };
+});

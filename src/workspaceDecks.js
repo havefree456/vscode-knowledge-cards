@@ -11,10 +11,20 @@ const {
   serializeDeck,
   createEmptyDeck,
 } = require('./deckModel');
+const { normalizeLang, t } = require('../media/i18n');
 
 /** @typedef {import('./deckModel').KnowledgeDeck} KnowledgeDeck */
 
 const DEFAULT_STORAGE_FOLDER = 'knowledge-cards';
+
+/**
+ * 取得目前插件設定語言（預設 'en'，可切換 'zh-TW'）
+ * @returns {'en' | 'zh-TW'}
+ */
+function getUiLanguage() {
+  const raw = vscode.workspace.getConfiguration('knowledgeCards').get('language', 'en');
+  return normalizeLang(raw);
+}
 
 /**
  * @typedef {object} WorkspaceDeckRecord
@@ -395,13 +405,16 @@ async function updateStorageFolderSetting(newFolderSetting) {
     oldStorage.uri.fsPath.toLowerCase() !== nextStorage.uri.fsPath.toLowerCase() &&
     !isPathInside(nextStorage.uri.fsPath, oldStorage.uri.fsPath)
   ) {
+    const lang = getUiLanguage();
+    const yesBtn = t(lang, 'migrateYes');
+    const noBtn = t(lang, 'migrateNo');
     const choice = await vscode.window.showInformationMessage(
-      `原資料夾「${oldStorage.displayPath}」內有 ${oldFiles.length} 個知識卡庫 (.kcards)，是否一併搬移至新資料夾「${nextStorage.displayPath}」？`,
+      t(lang, 'migratePrompt', oldFiles.length, oldStorage.displayPath, nextStorage.displayPath),
       { modal: true },
-      '一併搬移',
-      '僅切換資料夾',
+      yesBtn,
+      noBtn,
     );
-    if (choice === '一併搬移') {
+    if (choice === yesBtn) {
       let movedCount = 0;
       for (const oldUri of oldFiles) {
         const rel = path.relative(oldStorage.uri.fsPath, oldUri.fsPath).replace(/\\/g, '/');
@@ -413,7 +426,7 @@ async function updateStorageFolderSetting(newFolderSetting) {
           // 目標已有同名檔案時保留原檔避免覆蓋
         }
       }
-      vscode.window.showInformationMessage(`已將 ${movedCount} 個知識卡庫搬移至「${nextStorage.displayPath}」。`);
+      vscode.window.showInformationMessage(t(lang, 'migratedInfo', movedCount, nextStorage.displayPath));
     }
   }
 
@@ -422,6 +435,7 @@ async function updateStorageFolderSetting(newFolderSetting) {
 
 module.exports = {
   DEFAULT_STORAGE_FOLDER,
+  getUiLanguage,
   deckNameFromUri,
   isAutoSaveEnabled,
   resolveStorageFolder,

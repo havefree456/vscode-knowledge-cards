@@ -4,10 +4,23 @@
 (function initMarkdownDom() {
   // @ts-ignore
   const TableNormalizer = typeof window !== 'undefined' ? window.TableNormalizer : null;
+  // @ts-ignore
+  const KCardsI18n = typeof window !== 'undefined' ? window.KCardsI18n : null;
+
+  function currentLang() {
+    return (typeof document !== 'undefined' && document.documentElement.lang) || 'en';
+  }
+
+  /**
+   * @param {string} key
+   * @param {string} fallback
+   */
+  function tr(key, fallback) {
+    return KCardsI18n ? KCardsI18n.t(currentLang(), key) : fallback;
+  }
 
   /**
    * 將單行文字內的粗體、斜體、行內程式碼與 <br> 換行轉為安全的 DOM 節點
-   * （完全不使用 innerHTML，免疫 XSS 且保留例如 `<dialog>` 的 HTML 標籤筆記字面內容）
    * @param {HTMLElement} parent
    * @param {string} text
    */
@@ -54,7 +67,6 @@
   }
 
   /**
-   * 建立無障礙捲動表格 DOM 節點
    * @param {string[][]} rows
    * @param {Array<'left' | 'center' | 'right'>} aligns
    * @returns {HTMLElement}
@@ -65,7 +77,7 @@
     wrap.className = 'md-table-wrap';
     wrap.tabIndex = 0;
     wrap.setAttribute('role', 'region');
-    wrap.setAttribute('aria-label', '筆記資料表格');
+    wrap.setAttribute('aria-label', tr('tableRegionAria', 'Data table'));
 
     const table = document.createElement('table');
     table.className = 'md-table';
@@ -84,14 +96,14 @@
     if (rows.length > 1) {
       const tbody = document.createElement('tbody');
       for (let r = 1; r < rows.length; r++) {
-        const tr = document.createElement('tr');
+        const trEl = document.createElement('tr');
         for (let c = 0; c < colCount; c++) {
           const td = document.createElement('td');
           td.dataset.align = aligns[c] || 'left';
           appendInlineMarkdown(td, rows[r]?.[c] ?? '');
-          tr.appendChild(td);
+          trEl.appendChild(td);
         }
-        tbody.appendChild(tr);
+        tbody.appendChild(trEl);
       }
       table.appendChild(tbody);
     }
@@ -101,7 +113,7 @@
   }
 
   /**
-   * 將 Markdown 純文字安全渲染為語意化 DOM 節點樹（支援 GFM 表格與直接渲染 Claude CLI 框線表格）
+   * 將 Markdown 純文字安全渲染為語意化 DOM 節點樹
    * @param {HTMLElement} container
    * @param {string} markdown
    */
@@ -111,12 +123,11 @@
     if (!raw.trim()) {
       const empty = document.createElement('p');
       empty.className = 'md-empty';
-      empty.textContent = '（尚無內文）';
+      empty.textContent = tr('emptyMarkdown', '(No content yet)');
       container.appendChild(empty);
       return;
     }
 
-    // 若內文含有尚未轉換的 Unicode 框線表格或底線表格，渲染預覽時自動正規化為 GFM 表格後渲染
     if (TableNormalizer && typeof TableNormalizer.normalizeTablesInText === 'function') {
       raw = TableNormalizer.normalizeTablesInText(raw).text;
     }
@@ -138,7 +149,6 @@
     while (i < lines.length) {
       const line = lines[i];
 
-      // 1. 程式碼區塊 ```lang ... ```
       const fenceMatch = line.match(/^```(\S*)\s*$/);
       if (fenceMatch) {
         const lang = fenceMatch[1] || '';
@@ -151,10 +161,20 @@
         }
         if (i < lines.length) i += 1;
 
+        const codeWrap = document.createElement('div');
+        codeWrap.className = 'md-code-block';
+        if (lang) {
+          const langBar = document.createElement('div');
+          langBar.className = 'md-code-header';
+          langBar.textContent = lang.toUpperCase();
+          codeWrap.appendChild(langBar);
+        }
+
         const pre = document.createElement('pre');
         pre.tabIndex = 0;
         pre.setAttribute('role', 'region');
-        pre.setAttribute('aria-label', lang ? `${lang} 程式碼區塊` : '程式碼區塊');
+        const baseCodeAria = tr('codeRegionAria', 'Code block');
+        pre.setAttribute('aria-label', lang ? `${lang} ${baseCodeAria}` : baseCodeAria);
 
         const code = document.createElement('code');
         if (lang) {
@@ -162,24 +182,22 @@
         }
         code.textContent = codeLines.join('\n');
         pre.appendChild(code);
-        container.appendChild(pre);
+        codeWrap.appendChild(pre);
+        container.appendChild(codeWrap);
         continue;
       }
 
-      // 2. 空白行
       if (!line.trim()) {
         i += 1;
         continue;
       }
 
-      // 3. 分隔線
       if (/^---+\s*$/.test(line.trim())) {
         container.appendChild(document.createElement('hr'));
         i += 1;
         continue;
       }
 
-      // 4. GFM 表格 | A | B |
       if (
         i + 1 < lines.length &&
         line.includes('|') &&
@@ -196,7 +214,6 @@
         continue;
       }
 
-      // 5. 標題 (# ~ ####，限制為 h2 ~ h4 以維持頁面單一 h1 階層)
       const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
       if (headingMatch) {
         const level = Math.min(4, Math.max(2, headingMatch[1].length + 1));
@@ -207,7 +224,6 @@
         continue;
       }
 
-      // 6. 引用區塊 > ...
       if (/^>\s?/.test(line)) {
         const bq = document.createElement('blockquote');
         /** @type {string[]} */
@@ -223,7 +239,6 @@
         continue;
       }
 
-      // 7. 無序清單 - / *
       if (/^\s*[-*]\s+/.test(line)) {
         const ul = document.createElement('ul');
         while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
@@ -236,7 +251,6 @@
         continue;
       }
 
-      // 8. 有序清單 1.
       if (/^\s*\d+\.\s+/.test(line)) {
         const ol = document.createElement('ol');
         while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
@@ -249,7 +263,6 @@
         continue;
       }
 
-      // 9. 一般段落
       /** @type {string[]} */
       const paraLines = [];
       while (
