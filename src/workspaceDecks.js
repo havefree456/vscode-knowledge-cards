@@ -12,6 +12,10 @@ const {
   createEmptyDeck,
 } = require('./deckModel');
 const { normalizeLang, t } = require('../media/i18n');
+const {
+  readResilientSetting,
+  writeResilientSetting,
+} = require('./settingsStore');
 
 /** @typedef {import('./deckModel').KnowledgeDeck} KnowledgeDeck */
 
@@ -22,8 +26,19 @@ const DEFAULT_STORAGE_FOLDER = 'knowledge-cards';
  * @returns {'en' | 'zh-TW'}
  */
 function getUiLanguage() {
-  const raw = vscode.workspace.getConfiguration('knowledgeCards').get('language', 'en');
+  const raw = readResilientSetting(vscode, 'knowledgeCards', 'language', 'en');
   return normalizeLang(raw);
+}
+
+/**
+ * 安全儲存插件介面語言（若環境無法寫入 User Settings 則自動退回 globalState）
+ * @param {string} nextLanguage
+ * @returns {Promise<'en' | 'zh-TW'>}
+ */
+async function setUiLanguage(nextLanguage) {
+  const normalized = normalizeLang(nextLanguage);
+  await writeResilientSetting(vscode, 'knowledgeCards', 'language', normalized);
+  return normalized;
 }
 
 /**
@@ -63,8 +78,15 @@ function isAutoSaveEnabled() {
  * @returns {{ uri: vscode.Uri, rawSetting: string, displayPath: string, isWorkspaceRelative: boolean }}
  */
 function resolveStorageFolder() {
-  const cfg = vscode.workspace.getConfiguration('knowledgeCards');
-  const raw = (cfg.get('storageFolder', DEFAULT_STORAGE_FOLDER) || '').trim() || DEFAULT_STORAGE_FOLDER;
+  const hasWorkspace = Boolean(vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0);
+  const rawCfg = readResilientSetting(
+    vscode,
+    'knowledgeCards',
+    'storageFolder',
+    DEFAULT_STORAGE_FOLDER,
+    { useWorkspaceMemento: hasWorkspace },
+  );
+  const raw = (rawCfg || '').trim() || DEFAULT_STORAGE_FOLDER;
   const folders = vscode.workspace.workspaceFolders;
 
   if (path.isAbsolute(raw)) {
@@ -389,13 +411,9 @@ async function updateStorageFolderSetting(newFolderSetting) {
     ? await scanLocalDirForKcards(oldStorage.uri.fsPath)
     : [];
 
-  const cfg = vscode.workspace.getConfiguration('knowledgeCards');
-  const hasWorkspace = Boolean(vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0);
-  const targetScope = hasWorkspace
-    ? vscode.ConfigurationTarget.Workspace
-    : vscode.ConfigurationTarget.Global;
-
-  await cfg.update('storageFolder', newFolderSetting, targetScope);
+  await writeResilientSetting(vscode, 'knowledgeCards', 'storageFolder', newFolderSetting, {
+    preferWorkspace: true,
+  });
 
   const nextStorage = resolveStorageFolder();
   await vscode.workspace.fs.createDirectory(nextStorage.uri);
@@ -436,6 +454,7 @@ async function updateStorageFolderSetting(newFolderSetting) {
 module.exports = {
   DEFAULT_STORAGE_FOLDER,
   getUiLanguage,
+  setUiLanguage,
   deckNameFromUri,
   isAutoSaveEnabled,
   resolveStorageFolder,

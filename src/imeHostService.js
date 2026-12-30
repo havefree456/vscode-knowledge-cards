@@ -4,6 +4,10 @@
 const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
+const {
+  readResilientSetting,
+  writeResilientSetting,
+} = require('./settingsStore');
 
 const IME_STATE_KEY = 'knowledgeCards.imeState';
 const IME_USER_KEY = 'knowledgeCards.imeUserModel';
@@ -45,11 +49,23 @@ class ImeHostService {
   }
 
   /**
+   * 讀取目前是否啟用內建中文輸入法（支援 Memento 容錯退回）
+   * @returns {boolean}
+   */
+  isEnabled() {
+    return Boolean(
+      readResilientSetting(vscode, 'knowledgeCards.chineseIme', 'enabled', true, {
+        context: this.context,
+      }),
+    );
+  }
+
+  /**
    * 取得要同步給 Webview 的中文輸入法設定與學習紀錄
    */
   getWebviewBootstrapPayload() {
     const cfg = vscode.workspace.getConfiguration('knowledgeCards.chineseIme');
-    const enabled = cfg.get('enabled', true);
+    const enabled = this.isEnabled();
     const defaultScheme = cfg.get('defaultScheme', 'zhuyin');
     const shiftToggle = cfg.get('shiftToggle', 'single');
     const chinesePunct = cfg.get('fullWidthPunctuation', false);
@@ -83,12 +99,17 @@ class ImeHostService {
   }
 
   /**
-   * 設定是否啟用內建中文輸入法（寫入 VS Code Global 設定）
+   * 設定是否啟用內建中文輸入法（優先寫入 VS Code Global/Machine 設定；若環境未註冊設定則無縫退回 globalState）
    * @param {boolean} enabled
    */
   async setEnabled(enabled) {
-    const cfg = vscode.workspace.getConfiguration('knowledgeCards.chineseIme');
-    await cfg.update('enabled', Boolean(enabled), vscode.ConfigurationTarget.Global);
+    await writeResilientSetting(
+      vscode,
+      'knowledgeCards.chineseIme',
+      'enabled',
+      Boolean(enabled),
+      { context: this.context },
+    );
   }
 
   /**

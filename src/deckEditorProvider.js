@@ -15,6 +15,7 @@ const {
 } = require('./deckModel');
 const {
   getUiLanguage,
+  setUiLanguage,
   deckNameFromUri,
   resolveStorageFolder,
   ensureStorageFolderExists,
@@ -287,10 +288,7 @@ class DeckEditorProvider {
         }
 
         case 'setUiLanguage': {
-          const nextLang = normalizeLang(msg.language);
-          await vscode.workspace
-            .getConfiguration('knowledgeCards')
-            .update('language', nextLang, vscode.ConfigurationTarget.Global);
+          await setUiLanguage(msg.language);
           this.onTreeChanged();
           this.broadcastLanguage();
           break;

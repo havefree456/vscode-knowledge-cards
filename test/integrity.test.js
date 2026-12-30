@@ -20,6 +20,15 @@ test('package.json 預設語言為英文 en，且所有 NLS %key% 皆同時存�
   assert.equal(pkg.contributes.configuration.properties['knowledgeCards.storageFolder'].default, 'knowledge-cards');
   assert.equal(pkg.contributes.configuration.properties['knowledgeCards.chineseIme.enabled'].default, true);
 
+  // 確保所有設定皆宣告 machine-overridable scope，支援 Remote-SSH 遠端主機與本機雙環境寫入
+  for (const [propKey, propSchema] of Object.entries(pkg.contributes.configuration.properties)) {
+    assert.equal(
+      /** @type {any} */ (propSchema).scope,
+      'machine-overridable',
+      `設定項 ${propKey} 應宣告 scope 為 "machine-overridable" 以避免 Remote-SSH 未註冊設定錯誤`,
+    );
+  }
+
   // 檢查所有 %...% 翻譯佔位符在英／中 NLS 檔皆有定義
   const placeholders = Array.from(pkgRaw.matchAll(/%([a-zA-Z0-9._-]+)%/g)).map((m) => m[1]);
   assert.ok(placeholders.length >= 25);

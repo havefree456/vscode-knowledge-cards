@@ -2,7 +2,7 @@
   "name": "knowledge-cards",
   "displayName": "%ext.displayName%",
   "description": "%ext.description%",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "publisher": "local",
   "license": "MIT",
   "repository": {
@@ -37,6 +37,10 @@
     "中文輸入法"
   ],
   "main": "./src/extension.js",
+  "extensionKind": [
+    "workspace",
+    "ui"
+  ],
   "activationEvents": [
     "workspaceContains:**/*.kcards"
   ],
@@ -414,6 +418,7 @@
       "properties": {
         "knowledgeCards.language": {
           "type": "string",
+          "scope": "machine-overridable",
           "enum": [
             "en",
             "zh-TW"
@@ -427,21 +432,25 @@
         },
         "knowledgeCards.storageFolder": {
           "type": "string",
+          "scope": "machine-overridable",
           "default": "knowledge-cards",
           "description": "%cfg.storageFolder%"
         },
         "knowledgeCards.autoSave": {
           "type": "boolean",
+          "scope": "machine-overridable",
           "default": true,
           "description": "%cfg.autoSave%"
         },
         "knowledgeCards.chineseIme.enabled": {
           "type": "boolean",
+          "scope": "machine-overridable",
           "default": true,
           "description": "%cfg.ime.enabled%"
         },
         "knowledgeCards.chineseIme.defaultScheme": {
           "type": "string",
+          "scope": "machine-overridable",
           "enum": [
             "zhuyin",
             "pinyin",
@@ -457,6 +466,7 @@
         },
         "knowledgeCards.chineseIme.shiftToggle": {
           "type": "string",
+          "scope": "machine-overridable",
           "enum": [
             "single",
             "double",
@@ -472,16 +482,19 @@
         },
         "knowledgeCards.chineseIme.fullWidthPunctuation": {
           "type": "boolean",
+          "scope": "machine-overridable",
           "default": false,
           "description": "%cfg.ime.fullWidthPunctuation%"
         },
         "knowledgeCards.chineseIme.shiftLetterEnglish": {
           "type": "boolean",
+          "scope": "machine-overridable",
           "default": true,
           "description": "%cfg.ime.shiftLetterEnglish%"
         },
         "knowledgeCards.autoNormalizePastedTables": {
           "type": "boolean",
+          "scope": "machine-overridable",
           "default": true,
           "description": "%cfg.autoNormalizePastedTables%"
         }

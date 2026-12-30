@@ -16,6 +16,7 @@ const {
 const {
   DEFAULT_STORAGE_FOLDER,
   getUiLanguage,
+  setUiLanguage,
   resolveStorageFolder,
   ensureStorageFolderExists,
   isPathInside,
@@ -39,6 +40,10 @@ const {
   DeckEditorProvider,
 } = require('./deckEditorProvider');
 const { ImeHostService } = require('./imeHostService');
+const {
+  bindSettingsContext,
+  syncOverrideOnExternalConfigChange,
+} = require('./settingsStore');
 const { normalizeTablesInText } = require('../media/tableNormalizer');
 const { t } = require('../media/i18n');
 
@@ -224,6 +229,7 @@ function buildMarkdownExport(deck, lang) {
  * @param {vscode.ExtensionContext} context
  */
 function activate(context) {
+  bindSettingsContext(context);
   const imeService = new ImeHostService(context);
   const treeProvider = new KnowledgeCardsTreeProvider();
   const deckEditorProvider = new DeckEditorProvider(context, imeService, {
@@ -236,16 +242,27 @@ function activate(context) {
   });
   treeProvider.attachTreeView(treeView);
 
-  const cfgSub = vscode.workspace.onDidChangeConfiguration((e) => {
+  const cfgSub = vscode.workspace.onDidChangeConfiguration(async (e) => {
     if (e.affectsConfiguration('knowledgeCards.chineseIme')) {
+      if (e.affectsConfiguration('knowledgeCards.chineseIme.enabled')) {
+        await syncOverrideOnExternalConfigChange(vscode, 'knowledgeCards.chineseIme', 'enabled', { context });
+      }
       deckEditorProvider.broadcastImeConfig();
     } else if (e.affectsConfiguration('knowledgeCards.language')) {
+      await syncOverrideOnExternalConfigChange(vscode, 'knowledgeCards', 'language', { context });
       deckEditorProvider.broadcastLanguage();
       treeProvider.refresh();
     } else if (
       e.affectsConfiguration('knowledgeCards.storageFolder') ||
       e.affectsConfiguration('knowledgeCards.autoNormalizePastedTables')
     ) {
+      if (e.affectsConfiguration('knowledgeCards.storageFolder')) {
+        const hasWorkspace = Boolean(vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0);
+        await syncOverrideOnExternalConfigChange(vscode, 'knowledgeCards', 'storageFolder', {
+          context,
+          useWorkspaceMemento: hasWorkspace,
+        });
+      }
       deckEditorProvider.broadcastSharedRefresh();
     }
   });
@@ -306,9 +323,7 @@ function activate(context) {
       );
       if (!picked) return;
 
-      await vscode.workspace
-        .getConfiguration('knowledgeCards')
-        .update('language', picked.value, vscode.ConfigurationTarget.Global);
+      await setUiLanguage(picked.value);
       deckEditorProvider.broadcastLanguage();
       treeProvider.refresh();
       vscode.window.showInformationMessage(t(picked.value, 'langChangedInfo'));
@@ -431,8 +446,7 @@ function activate(context) {
     // 6. Toggle Built-in Chinese IME
     register('knowledgeCards.toggleChineseIme', async () => {
       const lang = getUiLanguage();
-      const cfg = vscode.workspace.getConfiguration('knowledgeCards.chineseIme');
-      const current = cfg.get('enabled', true);
+      const current = imeService.isEnabled();
       await imeService.setEnabled(!current);
       deckEditorProvider.broadcastImeConfig();
       vscode.window.showInformationMessage(
