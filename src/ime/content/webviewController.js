@@ -642,12 +642,14 @@ class WebviewIme {
     if (!(e.isComposing || e.keyCode === 229)) {
       const histAction = detectHistoryShortcut(e);
       if (histAction === 'undo') {
+        this.taps.reset();
         this.undo(el);
         this.swallowed.set(e.code, e.timeStamp);
         this.eat(e);
         return;
       }
       if (histAction === 'redo') {
+        this.taps.reset();
         this.redo(el);
         this.swallowed.set(e.code, e.timeStamp);
         this.eat(e);
