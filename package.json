@@ -1,0 +1,430 @@
+{
+  "name": "knowledge-cards",
+  "displayName": "知識卡庫（Knowledge Cards & AI 檢索問答）",
+  "description": "使用專屬 .kcards（JSON 純文字）格式管理學習筆記知識卡庫，支援知識卡與卡庫的新增、編輯、移動、刪除，並可透過 AI 大模型檢索知識卡回答問題。",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Education",
+    "Notebooks",
+    "Other"
+  ],
+  "keywords": [
+    "knowledge cards",
+    "study",
+    "notes",
+    "flashcards",
+    "rag",
+    "ai",
+    "kcards",
+    "知識卡",
+    "知識卡庫",
+    "筆記",
+    "學習"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "workspaceContains:**/*.kcards"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": true
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "json",
+        "extensions": [
+          ".kcards"
+        ]
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": "*.kcards",
+        "url": "./schemas/kcards.schema.json"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "knowledgeCards.deckEditor",
+        "displayName": "知識卡庫視覺編輯器",
+        "priority": "default",
+        "selector": [
+          {
+            "filenamePattern": "*.kcards"
+          }
+        ]
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "knowledgeCardsContainer",
+          "title": "知識卡庫",
+          "icon": "media/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "knowledgeCardsContainer": [
+        {
+          "id": "knowledgeCards.explorer",
+          "name": "知識卡庫清單"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "knowledgeCards.explorer",
+        "contents": "目前工作區尚無 `.kcards` 知識卡庫檔案。\n在學習過程中建立知識卡庫以隨時紀錄、編輯筆記，並透過 AI 大模型檢索知識卡回答問題。\n[新增知識卡庫](command:knowledgeCards.createDeck)\n[建立範例知識卡庫](command:knowledgeCards.createSampleDeck)\n[AI 知識卡檢索與問答](command:knowledgeCards.openAiQa)",
+        "when": "knowledgeCards.emptyWorkspace"
+      }
+    ],
+    "commands": [
+      {
+        "command": "knowledgeCards.createDeck",
+        "title": "新增知識卡庫 (.kcards)",
+        "category": "知識卡庫",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "knowledgeCards.createSampleDeck",
+        "title": "建立範例知識卡庫",
+        "category": "知識卡庫",
+        "icon": "$(library)"
+      },
+      {
+        "command": "knowledgeCards.openDeck",
+        "title": "開啟知識卡庫",
+        "category": "知識卡庫",
+        "icon": "$(book)"
+      },
+      {
+        "command": "knowledgeCards.editDeckMeta",
+        "title": "編輯知識卡庫名稱與說明",
+        "category": "知識卡庫",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "knowledgeCards.moveDeck",
+        "title": "移動知識卡庫位置",
+        "category": "知識卡庫",
+        "icon": "$(file-symlink-directory)"
+      },
+      {
+        "command": "knowledgeCards.deleteDeck",
+        "title": "刪除知識卡庫",
+        "category": "知識卡庫",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "knowledgeCards.openRawJson",
+        "title": "切換為 JSON 純文字檢視",
+        "category": "知識卡庫",
+        "icon": "$(json)"
+      },
+      {
+        "command": "knowledgeCards.openVisualEditor",
+        "title": "切換為知識卡庫視覺編輯器",
+        "category": "知識卡庫",
+        "icon": "$(preview)"
+      },
+      {
+        "command": "knowledgeCards.addCard",
+        "title": "新增知識卡",
+        "category": "知識卡庫",
+        "icon": "$(add)"
+      },
+      {
+        "command": "knowledgeCards.captureSelection",
+        "title": "將選取內容加入知識卡（學習摘錄）",
+        "category": "知識卡庫",
+        "icon": "$(bookmark)"
+      },
+      {
+        "command": "knowledgeCards.openCard",
+        "title": "開啟並編輯知識卡",
+        "category": "知識卡庫",
+        "icon": "$(note)"
+      },
+      {
+        "command": "knowledgeCards.moveCard",
+        "title": "移動知識卡至其他知識卡庫",
+        "category": "知識卡庫",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "knowledgeCards.deleteCard",
+        "title": "刪除知識卡",
+        "category": "知識卡庫",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "knowledgeCards.openAiQa",
+        "title": "AI 知識卡檢索與問答",
+        "category": "知識卡庫",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "knowledgeCards.askDeckAi",
+        "title": "對此知識卡庫進行 AI 問答",
+        "category": "知識卡庫",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "knowledgeCards.configureAi",
+        "title": "設定 AI 大模型與 API 金鑰",
+        "category": "知識卡庫",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "knowledgeCards.refreshExplorer",
+        "title": "重新整理知識卡庫清單",
+        "category": "知識卡庫",
+        "icon": "$(refresh)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "knowledgeCards.captureSelection",
+        "key": "ctrl+alt+k",
+        "mac": "cmd+alt+k",
+        "when": "editorHasSelection"
+      },
+      {
+        "command": "knowledgeCards.openAiQa",
+        "key": "ctrl+alt+q",
+        "mac": "cmd+alt+q"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "knowledgeCards.captureSelection",
+          "when": "editorHasSelection",
+          "group": "z_knowledgeCards@1"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "knowledgeCards.openVisualEditor",
+          "when": "!activeCustomEditorId && resourceExtname == .kcards",
+          "group": "navigation@1"
+        },
+        {
+          "command": "knowledgeCards.openAiQa",
+          "when": "activeCustomEditorId == knowledgeCards.deckEditor || resourceExtname == .kcards",
+          "group": "navigation@2"
+        },
+        {
+          "command": "knowledgeCards.openRawJson",
+          "when": "activeCustomEditorId == knowledgeCards.deckEditor",
+          "group": "navigation@3"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "knowledgeCards.askDeckAi",
+          "when": "resourceExtname == .kcards",
+          "group": "z_knowledgeCards@1"
+        },
+        {
+          "command": "knowledgeCards.editDeckMeta",
+          "when": "resourceExtname == .kcards",
+          "group": "z_knowledgeCards@2"
+        },
+        {
+          "command": "knowledgeCards.moveDeck",
+          "when": "resourceExtname == .kcards",
+          "group": "z_knowledgeCards@3"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "knowledgeCards.createDeck",
+          "when": "view == knowledgeCards.explorer",
+          "group": "navigation@1"
+        },
+        {
+          "command": "knowledgeCards.addCard",
+          "when": "view == knowledgeCards.explorer",
+          "group": "navigation@2"
+        },
+        {
+          "command": "knowledgeCards.openAiQa",
+          "when": "view == knowledgeCards.explorer",
+          "group": "navigation@3"
+        },
+        {
+          "command": "knowledgeCards.refreshExplorer",
+          "when": "view == knowledgeCards.explorer",
+          "group": "navigation@4"
+        },
+        {
+          "command": "knowledgeCards.configureAi",
+          "when": "view == knowledgeCards.explorer",
+          "group": "1_ai@1"
+        },
+        {
+          "command": "knowledgeCards.createSampleDeck",
+          "when": "view == knowledgeCards.explorer",
+          "group": "2_sample@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "knowledgeCards.addCard",
+          "when": "view == knowledgeCards.explorer && viewItem == deck",
+          "group": "inline@1"
+        },
+        {
+          "command": "knowledgeCards.askDeckAi",
+          "when": "view == knowledgeCards.explorer && viewItem == deck",
+          "group": "inline@2"
+        },
+        {
+          "command": "knowledgeCards.moveDeck",
+          "when": "view == knowledgeCards.explorer && viewItem == deck",
+          "group": "inline@3"
+        },
+        {
+          "command": "knowledgeCards.openDeck",
+          "when": "view == knowledgeCards.explorer && viewItem == deck",
+          "group": "1_open@1"
+        },
+        {
+          "command": "knowledgeCards.openRawJson",
+          "when": "view == knowledgeCards.explorer && viewItem == deck",
+          "group": "1_open@2"
+        },
+        {
+          "command": "knowledgeCards.addCard",
+          "when": "view == knowledgeCards.explorer && viewItem == deck",
+          "group": "2_edit@1"
+        },
+        {
+          "command": "knowledgeCards.editDeckMeta",
+          "when": "view == knowledgeCards.explorer && viewItem == deck",
+          "group": "2_edit@2"
+        },
+        {
+          "command": "knowledgeCards.moveDeck",
+          "when": "view == knowledgeCards.explorer && viewItem == deck",
+          "group": "3_manage@1"
+        },
+        {
+          "command": "knowledgeCards.deleteDeck",
+          "when": "view == knowledgeCards.explorer && viewItem == deck",
+          "group": "3_manage@2"
+        },
+        {
+          "command": "knowledgeCards.askDeckAi",
+          "when": "view == knowledgeCards.explorer && viewItem == deck",
+          "group": "4_ai@1"
+        },
+        {
+          "command": "knowledgeCards.moveCard",
+          "when": "view == knowledgeCards.explorer && viewItem == card",
+          "group": "inline@1"
+        },
+        {
+          "command": "knowledgeCards.deleteCard",
+          "when": "view == knowledgeCards.explorer && viewItem == card",
+          "group": "inline@2"
+        },
+        {
+          "command": "knowledgeCards.openCard",
+          "when": "view == knowledgeCards.explorer && viewItem == card",
+          "group": "1_open@1"
+        },
+        {
+          "command": "knowledgeCards.moveCard",
+          "when": "view == knowledgeCards.explorer && viewItem == card",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "knowledgeCards.deleteCard",
+          "when": "view == knowledgeCards.explorer && viewItem == card",
+          "group": "2_manage@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "knowledgeCards.openVisualEditor",
+          "when": "resourceExtname == .kcards && !activeCustomEditorId"
+        },
+        {
+          "command": "knowledgeCards.openRawJson",
+          "when": "activeCustomEditorId == knowledgeCards.deckEditor || resourceExtname == .kcards"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "知識卡庫 (Knowledge Cards)",
+      "properties": {
+        "knowledgeCards.autoSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "在視覺編輯器或側邊欄新增、編輯、移動、刪除知識卡後，自動將 .kcards 檔案寫入磁碟儲存。"
+        },
+        "knowledgeCards.ai.provider": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "vscode-lm",
+            "openai-compatible",
+            "gemini"
+          ],
+          "enumDescriptions": [
+            "自動選擇（優先使用已設定金鑰的服務或 VS Code 內建語言模型）",
+            "使用 VS Code 內建語言模型 API (vscode.lm，例如 GitHub Copilot)",
+            "使用 OpenAI 相容 API（支援 OpenAI、Ollama、LM Studio、DeepSeek、OpenRouter 等）",
+            "使用 Google Gemini API (generativelanguage.googleapis.com)"
+          ],
+          "default": "auto",
+          "description": "用於檢索知識卡與回答問題的 AI 大模型提供者。"
+        },
+        "knowledgeCards.ai.baseUrl": {
+          "type": "string",
+          "default": "https://api.openai.com/v1",
+          "description": "OpenAI 相容服務的 API Base URL（例如本機 Ollama 可設為 http://127.0.0.1:11434/v1）。"
+        },
+        "knowledgeCards.ai.model": {
+          "type": "string",
+          "default": "",
+          "description": "指定 AI 模型名稱（留空則依提供者自動選擇預設模型，如 gpt-4o-mini、gemini-2.5-flash 或內建模型）。"
+        },
+        "knowledgeCards.ai.maxRetrievedCards": {
+          "type": "integer",
+          "default": 6,
+          "minimum": 1,
+          "maximum": 20,
+          "description": "每次問答最多選取幾張最相關的知識卡完整內容提供給 AI 大模型回答。"
+        },
+        "knowledgeCards.ai.useLlmRetrieval": {
+          "type": "boolean",
+          "default": true,
+          "description": "啟用 AI 大模型兩階段語意檢索（先由混合索引與大模型挑出最相關知識卡，再根據卡片內容生成回答）。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "check": "tsc -p jsconfig.json",
+    "test": "node --test",
+    "package": "vsce package --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.4.0"
+  }
+}

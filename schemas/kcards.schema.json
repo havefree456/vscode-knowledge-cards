@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Knowledge Cards Library (.kcards)",
+  "description": "VS Code 知識卡庫檔案格式（JSON 純文字）",
+  "type": "object",
+  "required": ["format", "version", "library", "cards"],
+  "properties": {
+    "format": {
+      "type": "string",
+      "const": "vscode-knowledge-cards",
+      "description": "知識卡庫格式識別字串"
+    },
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "description": "格式版本號"
+    },
+    "library": {
+      "type": "object",
+      "required": ["id", "name", "createdAt", "updatedAt"],
+      "properties": {
+        "id": { "type": "string", "description": "知識卡庫唯一識別碼" },
+        "name": { "type": "string", "description": "知識卡庫名稱" },
+        "description": { "type": "string", "description": "知識卡庫說明" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "知識卡庫建立時間 (ISO 8601)" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "知識卡庫上次修改時間 (ISO 8601)" }
+      }
+    },
+    "cards": {
+      "type": "array",
+      "description": "知識卡清單",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "content", "createdAt", "updatedAt"],
+        "properties": {
+          "id": { "type": "string", "description": "知識卡唯一識別碼" },
+          "title": { "type": "string", "description": "知識卡標題" },
+          "content": { "type": "string", "description": "知識卡內文（支援 Markdown）" },
+          "tags": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "分類標籤"
+          },
+          "source": { "type": "string", "description": "筆記來源檔案或參考出處" },
+          "pinned": { "type": "boolean", "description": "是否置頂標記為重點" },
+          "createdAt": { "type": "string", "format": "date-time", "description": "建立時間 (ISO 8601)" },
+          "updatedAt": { "type": "string", "format": "date-time", "description": "上次修改時間 (ISO 8601)" }
+        }
+      }
+    }
+  }
+}
